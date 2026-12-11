@@ -1,0 +1,28 @@
+[project]
+name = "pulpscrape"
+version = "0.1.0"
+description = "Find, crop and export illustrations from scanned magazine PDFs"
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "pymupdf>=1.24",
+    "pillow>=10",
+    "numpy>=1.26",
+    "opencv-python-headless>=4.9",
+]
+
+[project.optional-dependencies]
+yolo = [
+    "doclayout-yolo>=0.0.3",
+    "huggingface_hub>=0.23",
+]
+
+[project.scripts]
+pulpscrape = "pulpscrape.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pulpscrape"]
