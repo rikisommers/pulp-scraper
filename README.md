@@ -48,7 +48,15 @@ out/
 
 ## Review page
 
-- Click an image to cycle **pending → rejected → accepted**.
+- Click an image to open it in the **gallery**; click the caption row (`p12 · label`) to cycle
+  **pending → rejected → accepted** without opening it.
+- **Gallery** keys: ← → (or J/K) step through the crops shown when you opened it, Home/End jump,
+  **A** accept and **X** reject (both move to the next crop), **P** pending, Space cycles,
+  **T** adds a tag, **C** crops, Del deletes, Esc closes. Tags, caption and 🗑 work as they do on the card.
+- **Crop** (C): drag a box over the image and press Enter or **Save crop** to trim the file on disk.
+  The first crop keeps the untouched file in `out/_originals/`. Later crops are cut from that copy,
+  so JPEGs don't lose quality, and **Restore original** puts it back. The record's `bbox` and
+  `phash` are updated, and `orig_bbox` keeps the original box.
 - **Scrape…** panel: tick one or more sources (✓ scraped, ★ done; **Select unscraped** picks all new
   ones), choose options, **Add to queue**. Jobs run one at a time; new crops appear as each issue
   finishes. × removes a queued item, **Stop all** cancels the running one and clears the queue.
@@ -57,11 +65,17 @@ out/
   open just that issue. Wall shows everything, grouped by issue: click an issue's name to
   collapse/expand it (remembered), or use **Expand all / Collapse all**.
 - 🗑 on a crop (shows on hover) deletes that image file and its record. Shift-click skips the confirm.
+- **Select**: tick the box on a crop (top-left, shows on hover). Shift-click ticks a range, and the
+  **Select** button on an issue heading ticks every crop shown in that issue. A bar at the bottom
+  offers **Accept**, **Reject**, **Select all shown**, **Clear** (Esc) and **Delete** (Del), which deletes
+  the selected image files and their records.
 - **Tags**: type in a card's `+ tag` box and press Enter (commas for several). Click × on a chip to remove it.
 - **Search** box: comma-separated terms; each must match a tag exactly or appear in the issue
   name / label / `p12`. Click a tag in the tag bar to add or remove it from the search.
 - **Tag shown / Untag shown**: apply tags to every crop currently shown (filter or search first).
 - Tags are stored in `manifest.jsonl` as `"tags": [...]`, lowercased.
+- The grid shows cached thumbnails (`out/_thumbs/`, 480px JPEG, made on first view and redone after a crop).
+  Safe to delete; the gallery and crop tool always use the full image.
 - Each issue heading has **Mark done** (★, saved in `out/done.json`; **Hide done** filters them out)
   and **Remove scrape** (deletes that issue's crops, debug previews and records, tags included;
   the source PDF is untouched). In the Scrape picker, ✓ = scraped, ★ = marked done.

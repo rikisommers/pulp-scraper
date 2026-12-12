@@ -13,8 +13,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from PIL import Image
+
 from .manifest import Manifest
 from .pages import is_image_dir, is_image_zip, parse_page_spec
+from .phash import phash, to_hex
 
 PAGE = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>pulpscrape review</title>
@@ -30,8 +33,9 @@ PAGE = """<!DOCTYPE html>
  h2.done .issue::before{content:"★ ";color:#f5c542}
  h2 button.danger:hover{background:#5a1f22;border-color:#e5484d}
  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;padding:0 16px}
- .card{background:#222228;border:2px solid transparent;border-radius:8px;overflow:hidden;cursor:pointer}
+ .card{content-visibility:auto;contain-intrinsic-size:auto 290px;background:#222228;border:2px solid transparent;border-radius:8px;overflow:hidden;cursor:pointer}
  .card img{width:100%;height:220px;object-fit:contain;background:#fff;display:block}
+ #lb .card{content-visibility:visible}
  .card .m{padding:6px 8px;font-size:12px;color:#999;display:flex;justify-content:space-between}
  .card.accepted{border-color:#2fbf71}.card.rejected{border-color:#e5484d;opacity:.45}
  #scrape{display:none;padding:12px 16px;border-bottom:1px solid #333;background:#1c1c21}
@@ -88,6 +92,34 @@ PAGE = """<!DOCTYPE html>
  .tile .ts{padding:0 10px 8px;font-size:12px;color:#999}
  .tile .bar{display:flex;height:4px;background:#333;margin-top:auto}
  .tile .bar span{display:block;height:100%}
+ .card img.zoom{cursor:zoom-in}
+ .card .pick{position:absolute;top:6px;left:6px;width:20px;height:20px;margin:0;opacity:0;accent-color:#4a5cff;cursor:pointer;z-index:1}
+ .card:hover .pick,body.selecting .card .pick{opacity:1}
+ .card.picked{outline:3px solid #4a5cff;outline-offset:1px}
+ #selbar{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#222228;border:1px solid #4a5cff;border-radius:10px;padding:8px 12px;display:none;gap:8px;align-items:center;z-index:5;box-shadow:0 6px 24px #000a}
+ body.selecting #selbar{display:flex}
+ #selbar .n{color:#fff;margin-right:4px;white-space:nowrap}
+ #selbar button{white-space:nowrap}
+ #selbar button.danger{background:#5a1f22;border-color:#e5484d}
+ dialog#lb{border:0;padding:0;margin:0;background:transparent;width:100vw;height:100vh;max-width:none;max-height:none;color:#ddd}
+ dialog#lb::backdrop{background:#000e}
+ #lb .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px;box-sizing:border-box}
+ #lb .top{width:min(94vw,1200px);display:flex;gap:8px;align-items:center}
+ #lb .top .pos{color:#aaa;margin-right:auto}
+ #lb .top .hint{color:#777;font-size:12px}
+ #lb .body{width:min(94vw,1200px)}
+ #lb .card{cursor:default}
+ #lb .card img{height:calc(100vh - 170px);cursor:default}
+ #lb .card .del{opacity:1}
+ #lb .nav{position:fixed;top:50%;transform:translateY(-50%);width:46px;height:70px;font-size:26px;background:#0008;border-color:#444}
+ #lb .nav:disabled{opacity:.25;cursor:default}
+ #lb .prev{left:8px}#lb .next{right:8px}
+ #lb .crophint,#lb .cropsave,#lb .cropreset,#lb .cropcancel{display:none}
+ #lb.cropping .crophint,#lb.cropping .cropsave,#lb.cropping .cropcancel,#lb.cropping.hasorig .cropreset{display:inline-block}
+ #lb.cropping .top .hint:not(.crophint),#lb.cropping .top button[data-s],#lb.cropping .cropbtn,#lb.cropping .nav{display:none}
+ #lb .cropsave{background:#2fbf71;border-color:#2fbf71;color:#fff}
+ .cropov{position:absolute;cursor:crosshair;touch-action:none}
+ .cropov .sel{position:absolute;display:none;border:1px dashed #fff;box-shadow:0 0 0 9999px #000a;outline:1px solid #000}
 </style></head><body>
 <header>
  <button data-f="all" class="on">All</button><button data-f="pending">Pending</button>
@@ -142,6 +174,28 @@ PAGE = """<!DOCTYPE html>
  <button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button>
 </div>
 <main id="main"></main>
+<div id="selbar">
+ <span class="n"></span>
+ <button id="selAccept">Accept</button><button id="selReject">Reject</button>
+ <button id="selAll" title="Select every crop shown">Select all shown</button>
+ <button id="selClear" title="Clear selection (Esc)">Clear</button>
+ <button id="selDelete" class="danger" title="Delete the selected images from the output folder (Del)">Delete</button>
+</div>
+<dialog id="lb" tabindex="-1">
+ <div class="wrap">
+  <div class="top">
+   <span class="pos"></span>
+   <span class="hint">← → navigate · A accept · X reject · P pending · Space cycle · T tag · C crop · Del delete · Esc close</span>
+   <span class="hint crophint">Drag over the image to select what to keep · Enter save · Esc cancel</span>
+   <button data-s="accepted">Accept</button><button data-s="rejected">Reject</button><button data-s="pending">Pending</button>
+   <button class="cropbtn" title="Trim this crop (C)">Crop</button>
+   <button class="cropsave">Save crop</button><button class="cropreset" title="Undo all manual crops">Restore original</button><button class="cropcancel">Cancel</button>
+   <button class="close" title="Close (Esc)">✕</button>
+  </div>
+  <div class="body"></div>
+ </div>
+ <button class="nav prev" title="Previous (←)">‹</button><button class="nav next" title="Next (→)">›</button>
+</dialog>
 <script>
 let recs = __RECORDS__;
 let done = new Set(__DONE__), hideDone = false;
@@ -152,6 +206,8 @@ const store = {
 };
 let collapsed = new Set(store.get("collapsed", []));
 let filter = "all", kind = "all", query = "";
+const thumbUrl = r => "/thumb/" + encodeURI(r.file) + (r.v ? "?v=" + r.v : "");
+const imgUrl = r => "/img/" + encodeURI(r.file) + (r.v ? "?v=" + r.v : "");
 const esc = t => String(t).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const normTags = str => str.split(",").map(t => t.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean);
 // every search term must match a tag exactly, or appear in the issue name / label / page
@@ -166,27 +222,31 @@ const shown = r => (!focus || r.source === focus) && !(hideDone && done.has(r.so
 const kindOf = r => r.label === "dropcap" ? "dropcap" : r.label === "title" ? "title" : (r.kind || "illustration");
 const next = {pending:"rejected", rejected:"accepted", accepted:"pending"};
 
-function card(r){
+function card(r, inLb){
   const c = document.createElement("div"); c.className = "card " + r.status;
-  c.innerHTML = `<button class="del" title="Delete this image from the output folder (Shift-click: no confirm)">🗑</button><img loading="lazy" title="Click: pending -> rejected -> accepted" src="/img/${encodeURI(r.file)}">
-    <div class="m"><span>p${r.page} · ${esc(r.label)}</span><span>${esc(r.detector)} ${r.score}</span></div>
+  c.innerHTML = `${inLb ? "" : `<input type="checkbox" class="pick" title="Select (Shift-click: select a range)"${picks.has(r.id) ? " checked" : ""}>`}<button class="del" title="Delete this image from the output folder (Shift-click: no confirm)">🗑</button><img loading="lazy"${inLb ? "" : ` class="zoom" title="Open in gallery"`} src="${inLb ? imgUrl(r) : thumbUrl(r)}" ${inLb ? "" : `onerror="this.onerror=null;this.src='${imgUrl(r)}'"`}>
+    <div class="m" title="Click: pending -> rejected -> accepted"><span>p${r.page} · ${esc(r.label)}</span><span>${esc(r.detector)} ${r.score}</span></div>
     <div class="tags">${(r.tags||[]).map(t => `<span class="chip" data-t="${esc(t)}">${esc(t)}<span class="x" title="Remove tag">×</span></span>`).join("")}
       <input placeholder="+ tag" title="Enter to add; commas for several"></div>`;
   c.querySelector(".del").onclick = e => { e.stopPropagation(); deleteImages([r], e.shiftKey); };
-  c.querySelector("img").onclick = () => setStatus([r], next[r.status] || "pending");
+  if (!inLb) c.querySelector("img").onclick = () => openLightbox(r);
   c.querySelector(".m").onclick = () => setStatus([r], next[r.status] || "pending");
   for (const ch of c.querySelectorAll(".chip")) {
     ch.querySelector(".x").onclick = e => { e.stopPropagation(); setTags([r], [], [ch.dataset.t]); };
-    ch.onclick = () => setQuery(ch.dataset.t);
+    ch.onclick = () => { if (inLb) lb.close(); setQuery(ch.dataset.t); };
   }
-  const inp = c.querySelector("input");
+  const inp = c.querySelector(".tags input");
   inp.onkeydown = async e => {
     if (e.key !== "Enter") return;
     const add = normTags(inp.value); if (!add.length) return;
     await setTags([r], add, []);
-    document.querySelector(`.card[data-id="${CSS.escape(r.id)}"] .tags input`)?.focus();
+    (inLb ? lb.querySelector(".tags input") : cardEl(r.id)?.querySelector(".tags input"))?.focus();
   };
-  c.dataset.id = r.id;
+  if (!inLb) {
+    c.dataset.id = r.id;
+    if (picks.has(r.id)) c.classList.add("picked");
+    c.querySelector(".pick").onclick = e => { e.stopPropagation(); pickClick(r.id, e.target.checked, e.shiftKey); };
+  }
   return c;
 }
 function renderTagbar(){
@@ -209,7 +269,7 @@ function render(){
   if (focus) document.getElementById("unfocus").onclick = () => { focus = null; view = "issues"; render(); };
   for (const id of ["expandAll", "collapseAll"]) document.getElementById(id).style.display = view === "wall" && !focus ? "" : "none";
   view === "issues" ? renderIssues() : renderWall();
-  updateCount(); renderTagbar();
+  updateCount(); renderTagbar(); syncPicks();
 }
 function groupShown(){
   const groups = {};
@@ -224,6 +284,7 @@ function renderWall(){
     const h = document.createElement("h2");
     h.className = (done.has(source) ? "done " : "") + (isCollapsed ? "collapsed" : "");
     h.innerHTML = `<span class="issue" title="Expand / collapse"><span class="caret">▾</span> ${esc(rs[0].pdf)} (${rs.length}${rs.length !== total ? " of " + total : ""})</span>
+      <button class="selissue" title="Select / unselect every crop shown in this issue">Select</button>
       <button class="mark">${done.has(source) ? "Mark not done" : "Mark done"}</button>
       <button class="danger remove" title="Delete this issue's crops and review work">Remove scrape</button>`;
     h.querySelector(".issue").onclick = () => {
@@ -232,6 +293,11 @@ function renderWall(){
       store.set("collapsed", [...collapsed]); render();
     };
     h.querySelector(".mark").onclick = () => markDone(source, !done.has(source));
+    h.querySelector(".selissue").onclick = () => {
+      const all = rs.every(r => picks.has(r.id));
+      for (const r of rs) all ? picks.delete(r.id) : picks.add(r.id);
+      if (isCollapsed && !all) { collapsed.delete(source); store.set("collapsed", [...collapsed]); render(); } else syncPicks();
+    };
     h.querySelector(".remove").onclick = () => removeScrape(source, rs[0].pdf, total);
     main.append(h);
     if (isCollapsed) continue;  // don't build cards for collapsed issues
@@ -250,7 +316,7 @@ function renderIssues(){
     const pct = s => (100 * cnt(s) / all.length).toFixed(1) + "%";
     const t = document.createElement("div"); t.className = "tile" + (done.has(source) ? " done" : "");
     t.title = "Open this issue";
-    t.innerHTML = `<img loading="lazy" src="/img/${encodeURI(cover.file)}">
+    t.innerHTML = `<img loading="lazy" src="${thumbUrl(cover)}">
       <div class="tt">${esc(all[0].pdf)}</div>
       <div class="ts">${rs.length !== all.length ? rs.length + " of " : ""}${all.length} crops · ${cnt("accepted")} ✓ · ${cnt("rejected")} ✗ · ${cnt("pending")} pending</div>
       <div class="bar"><span style="width:${pct("accepted")};background:#2fbf71"></span><span style="width:${pct("rejected")};background:#e5484d"></span></div>`;
@@ -259,6 +325,156 @@ function renderIssues(){
   }
   if (!wrap.children.length) main.innerHTML = `<p style="padding:16px;color:#888">Nothing matches the current filters.</p>`;
 }
+// ---- multi-select: checkbox per card, Shift-click for ranges, bar at the bottom for bulk actions
+let picks = new Set(), lastPick = null;
+function syncPicks(){
+  const live = new Set(recs.map(r => r.id));
+  for (const id of [...picks]) if (!live.has(id)) picks.delete(id);
+  for (const c of document.querySelectorAll("#main .card")) {
+    const on = picks.has(c.dataset.id);
+    c.classList.toggle("picked", on); c.querySelector(".pick").checked = on;
+  }
+  document.body.classList.toggle("selecting", picks.size > 0);
+  document.querySelector("#selbar .n").textContent = `${picks.size} selected`;
+}
+function pickClick(id, on, range){
+  if (range && lastPick) {
+    const ids = [...document.querySelectorAll("#main .card")].map(c => c.dataset.id);
+    const a = ids.indexOf(lastPick), b = ids.indexOf(id);
+    if (a >= 0 && b >= 0) for (const x of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) on ? picks.add(x) : picks.delete(x);
+  }
+  on ? picks.add(id) : picks.delete(id);
+  lastPick = id; syncPicks();
+}
+const pickedRecs = () => recs.filter(r => picks.has(r.id));
+async function deletePicked(){
+  const rs = pickedRecs(); if (!rs.length) return;
+  await deleteImages(rs, false); syncPicks();
+}
+document.getElementById("selAccept").onclick = () => { const rs = pickedRecs(); if (rs.length) setStatus(rs, "accepted"); };
+document.getElementById("selReject").onclick = () => { const rs = pickedRecs(); if (rs.length) setStatus(rs, "rejected"); };
+document.getElementById("selAll").onclick = () => { for (const r of recs.filter(shown)) picks.add(r.id); syncPicks(); };
+document.getElementById("selClear").onclick = () => { picks.clear(); syncPicks(); };
+document.getElementById("selDelete").onclick = deletePicked;
+document.addEventListener("keydown", e => {
+  if (lb.open || !picks.size || e.target.matches?.("input, textarea, select")) return;
+  if (e.key === "Escape") { picks.clear(); syncPicks(); }
+  else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deletePicked(); }
+});
+const cardEl = id => document.querySelector(`#main .card[data-id="${CSS.escape(id)}"]`);
+// ---- gallery dialog: steps through the crops visible when it was opened, in wall order
+const lb = document.getElementById("lb");
+let lbList = [], lbIdx = 0;
+function openLightbox(r){
+  lbList = Object.entries(groupShown()).filter(([s]) => focus || !collapsed.has(s)).flatMap(([, rs]) => rs);
+  lbIdx = Math.max(0, lbList.indexOf(r));
+  lbRender();
+  if (!lb.open) { lb.showModal(); lb.focus(); }  // focus the dialog, not its first button
+}
+function lbRender(){
+  if (!lbList.length) { if (lb.open) lb.close(); return; }
+  lbIdx = Math.min(Math.max(lbIdx, 0), lbList.length - 1);
+  lb.classList.remove("cropping"); cropSel = null;
+  const r = lbList[lbIdx], hadFocus = lb.querySelector(".body .tags input") === document.activeElement;
+  const c = card(r, true);
+  c.querySelector("img").loading = "eager";
+  lb.querySelector(".body").replaceChildren(c);
+  lb.classList.toggle("hasorig", !!r.orig_bbox);
+  lb.querySelector(".pos").textContent = `${lbIdx + 1} / ${lbList.length} · ${r.pdf}`;
+  for (const b of lb.querySelectorAll(".top button[data-s]")) b.classList.toggle("on", b.dataset.s === r.status);
+  lb.querySelector(".prev").disabled = lbIdx === 0;
+  lb.querySelector(".next").disabled = lbIdx === lbList.length - 1;
+  for (const n of [lbList[lbIdx - 1], lbList[lbIdx + 1]]) if (n) new Image().src = imgUrl(n);
+  if (hadFocus) c.querySelector(".tags input").focus();
+}
+function lbGo(d){ const i = lbIdx + d; if (i < 0 || i >= lbList.length) return; lbIdx = i; lbRender(); }
+async function lbSet(status, advance){
+  await setStatus([lbList[lbIdx]], status);
+  if (advance) lbGo(1);
+}
+// ---- manual crop: drag a box over the image, save trims the file on disk
+let cropSel = null;  // [x0, y0, x1, y1] in the image's own pixels
+function cropStart(){
+  const img = lb.querySelector(".body img");
+  if (!img || !img.naturalWidth) return;
+  lb.classList.add("cropping");
+  const ov = document.createElement("div"); ov.className = "cropov";
+  Object.assign(ov.style, {left: img.offsetLeft + "px", top: img.offsetTop + "px", width: img.offsetWidth + "px", height: img.offsetHeight + "px"});
+  const sel = document.createElement("div"); sel.className = "sel"; ov.append(sel);
+  img.after(ov);
+  // object-fit:contain letterboxes the picture inside the <img> box
+  const nw = img.naturalWidth, nh = img.naturalHeight;
+  const k = Math.min(img.offsetWidth / nw, img.offsetHeight / nh);
+  const ox = (img.offsetWidth - nw * k) / 2, oy = (img.offsetHeight - nh * k) / 2;
+  const clamp = (v, hi) => Math.max(0, Math.min(hi, v));
+  const toImg = e => { const b = ov.getBoundingClientRect(); return [clamp((e.clientX - b.left - ox) / k, nw), clamp((e.clientY - b.top - oy) / k, nh)]; };
+  const draw = () => {
+    const [x0, y0, x1, y1] = cropSel;
+    Object.assign(sel.style, {display: "block", left: ox + Math.min(x0, x1) * k + "px", top: oy + Math.min(y0, y1) * k + "px",
+      width: Math.abs(x1 - x0) * k + "px", height: Math.abs(y1 - y0) * k + "px"});
+  };
+  ov.onpointerdown = e => {
+    ov.setPointerCapture(e.pointerId);
+    const [x, y] = toImg(e); cropSel = [x, y, x, y]; draw();
+    ov.onpointermove = ev => { [cropSel[2], cropSel[3]] = toImg(ev); draw(); };
+  };
+  ov.onpointerup = () => { ov.onpointermove = null; };
+}
+async function cropSave(){
+  const r = lbList[lbIdx];
+  if (!r || !cropSel) return alert("Drag over the image to select the part to keep.");
+  const [x0, y0, x1, y1] = cropSel;
+  const box = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+  await cropPost(r, {id: r.id, box});
+}
+async function cropPost(r, body){
+  const d = await post("/api/crop", body);
+  if (!d) return;
+  Object.assign(r, d); if (!d.orig_bbox) delete r.orig_bbox;
+  refresh([r]);
+}
+lb.querySelector(".cropbtn").onclick = cropStart;
+lb.querySelector(".cropsave").onclick = cropSave;
+lb.querySelector(".cropcancel").onclick = () => lbRender();
+lb.querySelector(".cropreset").onclick = () => { const r = lbList[lbIdx]; if (r && confirm("Restore the original, uncropped image?")) cropPost(r, {id: r.id, reset: true}); };
+lb.addEventListener("cancel", e => { if (lb.classList.contains("cropping")) { e.preventDefault(); lbRender(); } });
+lb.querySelector(".prev").onclick = () => lbGo(-1);
+lb.querySelector(".next").onclick = () => lbGo(1);
+lb.querySelector(".close").onclick = () => lb.close();
+for (const b of lb.querySelectorAll(".top button[data-s]")) b.onclick = () => lbSet(b.dataset.s, false);
+lb.onclick = e => { if (e.target === lb || e.target.classList.contains("wrap")) lb.close(); };
+lb.addEventListener("close", () => {
+  const r = lbList[lbIdx];
+  if (r) cardEl(r.id)?.scrollIntoView({block: "nearest"});
+});
+lb.addEventListener("keydown", e => {
+  if (e.target.matches("input")) {  // typing a tag: only Esc (leave the field) is ours
+    if (e.key === "Escape") { e.preventDefault(); e.target.blur(); }
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (lb.classList.contains("cropping")) {
+    if (e.key === "Enter") { e.preventDefault(); cropSave(); }
+    else if (e.key === "Escape") { e.preventDefault(); lbRender(); }
+    return;
+  }
+  const r = lbList[lbIdx];
+  switch (e.key.length === 1 ? e.key.toLowerCase() : e.key) {
+    case "ArrowRight": case "ArrowDown": case "j": lbGo(1); break;
+    case "ArrowLeft": case "ArrowUp": case "k": lbGo(-1); break;
+    case "Home": lbIdx = 0; lbRender(); break;
+    case "End": lbIdx = lbList.length - 1; lbRender(); break;
+    case "a": lbSet("accepted", true); break;
+    case "x": case "r": lbSet("rejected", true); break;
+    case "p": lbSet("pending", false); break;
+    case " ": if (r) setStatus([r], next[r.status] || "pending"); break;
+    case "c": cropStart(); break;
+    case "t": lb.querySelector(".body .tags input")?.focus(); break;
+    case "Delete": case "Backspace": if (r) deleteImages([r], e.shiftKey); break;
+    default: return;
+  }
+  e.preventDefault();
+});
 document.querySelectorAll("#viewbar button[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; focus = null; render(); });
 document.getElementById("expandAll").onclick = () => { collapsed.clear(); store.set("collapsed", []); render(); };
 document.getElementById("collapseAll").onclick = () => {
@@ -269,15 +485,19 @@ async function deleteImages(rs, noConfirm){
   if (!await post("/api/delete", {ids: rs.map(r => r.id)})) return;
   const ids = new Set(rs.map(r => r.id));
   recs = recs.filter(r => !ids.has(r.id));
-  if (rs.length === 1) { document.querySelector(`.card[data-id="${CSS.escape(rs[0].id)}"]`)?.remove(); updateCount(); renderTagbar(); }
+  if (rs.length === 1) { cardEl(rs[0].id)?.remove(); updateCount(); renderTagbar(); }
   else render();
+  if (lb.open) { lbList = lbList.filter(r => !ids.has(r.id)); lbRender(); }
 }
 // re-render one card in place (keeps scroll position and focus elsewhere)
 function refresh(rs){
-  if (rs.length > 1) return render();
-  const old = document.querySelector(`.card[data-id="${CSS.escape(rs[0].id)}"]`);
-  if (!old || !shown(rs[0])) return render();
-  old.replaceWith(card(rs[0])); renderTagbar(); updateCount();
+  if (lb.open) lbRender();
+  // rebuild everything only if a crop left or entered the current view; otherwise patch cards
+  const olds = rs.map(r => cardEl(r.id));
+  const inView = r => view === "wall" && (focus || !collapsed.has(r.source));
+  if (view !== "wall" || rs.some((r, i) => shown(r) !== !!olds[i] && inView(r))) return render();
+  rs.forEach((r, i) => olds[i]?.replaceWith(card(r)));
+  renderTagbar(); updateCount();
 }
 async function post(url, body){
   const res = await fetch(url, {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify(body)});
@@ -539,6 +759,81 @@ def save_done(out_dir: Path, done: set[str]) -> None:
     _done_path(out_dir).write_text(json.dumps(sorted(done), indent=1))
 
 
+THUMB_PX = 480
+
+
+def _thumb(out_dir: Path, file: str) -> Path:
+    return out_dir / "_thumbs" / (file + ".jpg")
+
+
+def thumbnail(out_dir: Path, file: str) -> Path | None:
+    """Small JPEG for the grid, made on first request and redone whenever the crop file is newer."""
+    f = (out_dir / file).resolve()
+    t = _thumb(out_dir, file).resolve()
+    if out_dir not in f.parents or out_dir not in t.parents or not f.is_file():
+        return None
+    if t.is_file() and t.stat().st_mtime_ns >= f.stat().st_mtime_ns:
+        return t
+    with Image.open(f) as im:
+        im.draft("RGB", (THUMB_PX, THUMB_PX))  # fast JPEG downscale on decode
+        im = im.convert("L" if im.mode in ("1", "L", "LA", "I;16") else "RGB")
+        im.thumbnail((THUMB_PX, THUMB_PX), Image.LANCZOS)
+        t.parent.mkdir(parents=True, exist_ok=True)
+        tmp = t.with_name(f"{t.name}.{threading.get_ident()}.tmp")
+        im.save(tmp, "JPEG", quality=82, optimize=True)
+    tmp.replace(t)  # atomic: parallel requests for the same thumb can't see a half-written file
+    return t
+
+
+def drop_thumb(out_dir: Path, file: str) -> None:
+    _thumb(out_dir, file).unlink(missing_ok=True)
+
+
+def _original(out_dir: Path, rec: dict) -> Path:
+    """Where the uncropped file is kept after a manual crop (keyed by id, so prune doesn't orphan it)."""
+    return out_dir / "_originals" / rec["id"]
+
+
+def crop_record(out_dir: Path, rec: dict, box: list[int] | None) -> None:
+    """Re-crop one crop to box (pixel coords of the current image), or restore the original if box is None.
+
+    The first crop backs the file up to _originals/; later crops cut from that backup so a
+    JPEG isn't re-encoded generation after generation, and the record's page bbox stays exact.
+    """
+    f = (out_dir / rec["file"]).resolve()
+    orig = _original(out_dir, rec).resolve()
+    if out_dir not in f.parents or out_dir not in orig.parents or not f.is_file():
+        raise ValueError("image file missing")
+    if box is None:
+        if not orig.is_file() or "orig_bbox" not in rec:
+            raise ValueError("no original to restore")
+        shutil.move(orig, f)
+        rec["bbox"] = rec.pop("orig_bbox")
+    else:
+        with Image.open(f) as im:
+            w, h = im.size
+        x0, y0, x1, y1 = (int(round(float(v))) for v in box)
+        x0, x1 = sorted((max(0, min(w, x0)), max(0, min(w, x1))))
+        y0, y1 = sorted((max(0, min(h, y0)), max(0, min(h, y1))))
+        if x1 - x0 < 8 or y1 - y0 < 8:
+            raise ValueError("crop is too small")
+        if not orig.is_file():
+            orig.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, orig)
+            rec["orig_bbox"] = list(rec["bbox"])
+        # offset of the current image inside the original
+        ox, oy = rec["bbox"][0] - rec["orig_bbox"][0], rec["bbox"][1] - rec["orig_bbox"][1]
+        with Image.open(orig) as im:
+            out = im.crop((ox + x0, oy + y0, ox + x1, oy + y1))
+        kw = {"quality": 92} if f.suffix.lower() in (".jpg", ".jpeg", ".webp") else {}
+        out.save(f, **kw)
+        bx, by = rec["bbox"][0], rec["bbox"][1]
+        rec["bbox"] = [bx + x0, by + y0, bx + x1, by + y1]
+    with Image.open(f) as im:
+        rec["phash"] = to_hex(phash(im))
+    rec["v"] = rec.get("v", 0) + 1  # cache-buster for the page
+
+
 def remove_source(out_dir: Path, source: str) -> int:
     """Delete one source's crops, debug previews and manifest records. Returns crops removed."""
     man = Manifest(out_dir)
@@ -551,6 +846,11 @@ def remove_source(out_dir: Path, source: str) -> int:
         if out_dir in f.parents:
             f.unlink(missing_ok=True)
             dirs.add(f.parent)
+        drop_thumb(out_dir, r["file"])
+        o = _original(out_dir, r)
+        if o.exists():
+            o.unlink()
+            dirs.add(o.parent)
     man.save()
     # debug previews are named <issue-folder>_p###.jpg
     stems = {Path(r["id"]).parts[0] for r in dropped}
@@ -588,14 +888,32 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
     out_dir.mkdir(parents=True, exist_ok=True)
     job = JobQueue()
     save_lock = threading.Lock()
+    cache = {"key": None, "json": "[]", "sources": set()}
+    cache_lock = threading.Lock()
+
+    def records_json() -> tuple[str, set[str]]:
+        """Manifest as JSON, re-parsed only when manifest.jsonl changes on disk."""
+        mp = out_dir / "manifest.jsonl"
+        try:
+            st = mp.stat()
+            key = (st.st_mtime_ns, st.st_size)
+        except FileNotFoundError:
+            key = None
+        with cache_lock:
+            if key != cache["key"]:
+                man = Manifest(out_dir)
+                cache.update(key=key, json=json.dumps(man.records), sources=man.sources())
+            return cache["json"], cache["sources"]
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):  # quiet
             pass
 
-        def _send(self, code: int, body: bytes, ctype: str) -> None:
+        def _send(self, code: int, body: bytes, ctype: str, cache: bool = False) -> None:
             self.send_response(code)
             self.send_header("content-type", ctype)
+            # images: URLs change (?v=) when a crop is edited; revalidate cheaply otherwise
+            self.send_header("cache-control", "max-age=3600" if cache else "no-store")
             self.send_header("content-length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -614,27 +932,34 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
             path = unquote(urlparse(self.path).path)
             if path == "/":
                 # read fresh each time: an extract job may have added records
-                data = json.dumps(Manifest(out_dir).records).replace("</", "<\\/")
+                data = records_json()[0].replace("</", "<\\/")
                 page = PAGE.replace("__RECORDS__", data).replace("__DONE__", json.dumps(sorted(load_done(out_dir))))
                 return self._send(200, page.encode(), "text/html; charset=utf-8")
             if path == "/api/records":
-                return self._json(Manifest(out_dir).records)
+                return self._send(200, records_json()[0].encode(), "application/json")
             if path == "/api/sources":
                 from . import detect_yolo
 
                 return self._json({
                     "dir": str(src_dir),
-                    "sources": list_sources(src_dir, Manifest(out_dir).sources(), load_done(out_dir)),
+                    "sources": list_sources(src_dir, records_json()[1], load_done(out_dir)),
                     "done_sources": sorted(load_done(out_dir)),
                     "yolo": detect_yolo.available(),
                 })
             if path == "/api/job":
                 return self._json(job.state())
+            if path.startswith("/thumb/"):
+                try:
+                    t = thumbnail(out_dir, path[7:])
+                except OSError:
+                    t = None  # unreadable image: fall through to 404, the page falls back to /img
+                if t:
+                    return self._send(200, t.read_bytes(), "image/jpeg", cache=True)
             if path.startswith("/img/"):
                 f = (out_dir / path[5:]).resolve()
                 if out_dir in f.parents and f.is_file():
                     ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
-                    return self._send(200, f.read_bytes(), ctype)
+                    return self._send(200, f.read_bytes(), ctype, cache=True)
             self._text("not found", 404)
 
         def do_POST(self):
@@ -647,8 +972,9 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                 with save_lock:
                     # re-read so we don't clobber records a running extract appended
                     man = Manifest(out_dir)
+                    idx = {r["id"]: r for r in man.records}
                     for rid in body.get("ids", []):
-                        rec = man.by_id(rid)
+                        rec = idx.get(rid)
                         if rec:
                             rec["status"] = status
                     man.save()
@@ -660,8 +986,9 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                 out = {}
                 with save_lock:
                     man = Manifest(out_dir)
+                    idx = {r["id"]: r for r in man.records}
                     for rid in body.get("ids", []):
-                        rec = man.by_id(rid)
+                        rec = idx.get(rid)
                         if rec:
                             tags = [t for t in rec.get("tags", []) if t not in remove]
                             tags += [t for t in add if t not in tags]
@@ -689,8 +1016,24 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                         f = (out_dir / r["file"]).resolve()
                         if out_dir in f.parents:
                             f.unlink(missing_ok=True)
+                        _original(out_dir, r).unlink(missing_ok=True)
+                        drop_thumb(out_dir, r["file"])
                     man.save()
                 return self._json({"deleted": len(gone)})
+
+            if path == "/api/crop":
+                body = self._body()
+                with save_lock:
+                    man = Manifest(out_dir)
+                    rec = man.by_id(str(body.get("id", "")))
+                    if not rec:
+                        return self._text("unknown crop", 404)
+                    try:
+                        crop_record(out_dir, rec, None if body.get("reset") else body.get("box"))
+                    except (ValueError, TypeError, OSError) as e:
+                        return self._text(f"crop failed: {e}", 400)
+                    man.save()
+                return self._json(rec)
 
             if path == "/api/remove":
                 if job.busy:
@@ -765,6 +1108,7 @@ def prune(out_dir: Path) -> int:
         if src.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(src, dst)
+            drop_thumb(out_dir, r["file"])
             r["file"] = f"_rejected/{r['file']}"
             moved += 1
     man.save()
