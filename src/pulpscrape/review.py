@@ -37,8 +37,24 @@ PAGE = """<!DOCTYPE html>
  #scrape{display:none;padding:12px 16px;border-bottom:1px solid #333;background:#1c1c21}
  #scrape.open{display:block}
  #scrape .row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:10px}
- #scrape select,#scrape input[type=text]{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px}
- #src{min-width:420px;max-width:100%}
+ #scrape select,#scrape input[type=text],#scrape input[type=search]{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px}
+ #srcwrap{flex:1 1 420px;min-width:280px}
+ #srclist{max-height:190px;overflow:auto;background:#2a2a31;border:1px solid #444;border-radius:6px;padding:4px 0}
+ #srclist label{display:flex;gap:8px;padding:3px 10px;cursor:pointer;white-space:nowrap}
+ #srclist label:hover{background:#34343d}
+ #srclist .st{width:14px;color:#f5c542}
+ #srcfilter{width:100%;box-sizing:border-box;margin-bottom:6px}
+ .srcbtns{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+ .srcbtns button{font-size:12px;padding:3px 8px}
+ #opts{display:flex;flex-direction:column;gap:8px;min-width:240px}
+ #queue{flex:1 1 300px;min-width:240px}
+ #queue h3{font-size:12px;color:#888;margin:0 0 6px;font-weight:600;text-transform:uppercase;letter-spacing:.05em}
+ #qlist{max-height:190px;overflow:auto}
+ #qlist div{display:flex;gap:8px;align-items:center;padding:3px 0;font-size:13px}
+ #qlist .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #qlist .s-running .nm{color:#fff}#qlist .s-done{color:#7fd9a6}#qlist .s-failed,#qlist .s-stopped{color:#f08a8d}#qlist .s-queued{color:#aaa}
+ #qlist button{font-size:11px;padding:1px 6px}
+ #qlist:empty::after{content:"Nothing queued";color:#666;font-size:13px}
  #log{background:#0e0e11;color:#aab;font:12px ui-monospace,monospace;padding:8px;border-radius:6px;max-height:180px;overflow:auto;white-space:pre-wrap;margin:0}
  #log:empty{display:none}
  #jobstate{color:#999}
@@ -77,7 +93,7 @@ PAGE = """<!DOCTYPE html>
  <button data-f="all" class="on">All</button><button data-f="pending">Pending</button>
  <button data-f="accepted">Accepted</button><button data-f="rejected">Rejected</button>
  <span style="width:12px"></span>
- <button data-k="all" class="on">Any kind</button><button data-k="illustration">Art</button><button data-k="ornament">Ornaments</button>
+ <button data-k="all" class="on">Any kind</button><button data-k="illustration">Art</button><button data-k="title">Titles</button><button data-k="dropcap">Drop caps</button><button data-k="ornament">Ornaments</button>
  <button id="hideDone" title="Hide issues marked done">Hide done</button>
  <button id="acceptAll">Accept all pending shown</button>
  <span style="width:12px"></span>
@@ -89,19 +105,33 @@ PAGE = """<!DOCTYPE html>
  <button id="scrapeToggle">Scrape…</button>
 </header>
 <section id="scrape">
- <div class="row">
-  <select id="src"></select>
-  <label>Detector <select id="det"><option>auto</option><option>cv</option><option>yolo</option><option>both</option></select></label>
-  <label>Pages <input type="text" id="pages" placeholder="all, or 1-20,25" size="12"></label>
+ <div class="row" style="align-items:flex-start">
+  <div id="srcwrap">
+   <input type="search" id="srcfilter" placeholder="Filter sources…">
+   <div id="srclist"></div>
+   <div class="srcbtns">
+    <button id="selNew">Select unscraped</button><button id="selNone">Select none</button>
+    <span id="selcount" style="color:#888;font-size:12px;align-self:center"></span>
+   </div>
+  </div>
+  <div id="opts">
+   <label>Detector <select id="det"><option>auto</option><option>cv</option><option>yolo</option><option>both</option></select></label>
+   <label>Pages <input type="text" id="pages" placeholder="all, or 1-20,25" size="12"></label>
+   <label><input type="checkbox" id="dc"> Drop caps</label>
+   <label><input type="checkbox" id="orn"> Ornaments &amp; spot art <span style="color:#888">(includes drop caps)</span></label>
+   <label><input type="checkbox" id="dbg"> Debug previews</label>
+   <label><input type="checkbox" id="force"> Re-extract if done</label>
+   <div style="display:flex;gap:6px;flex-wrap:wrap">
+    <button id="run">Add to queue</button><button id="stop" disabled>Stop all</button>
+    <button id="prune" title="Move rejected crops to _rejected/">Prune rejected</button>
+   </div>
+  </div>
+  <div id="queue">
+   <h3>Queue <button id="clearDone" style="font-size:11px;padding:1px 6px;float:right">Clear finished</button></h3>
+   <div id="qlist"></div>
+  </div>
  </div>
- <div class="row">
-  <label><input type="checkbox" id="orn"> Ornaments</label>
-  <label><input type="checkbox" id="dbg"> Debug previews</label>
-  <label><input type="checkbox" id="force"> Re-extract if done</label>
-  <button id="run">Run</button><button id="stop" disabled>Stop</button>
-  <button id="prune" title="Move rejected crops to _rejected/">Prune rejected</button>
-  <span id="jobstate"></span>
- </div>
+ <div id="jobstate" style="margin-bottom:6px"></div>
  <pre id="log"></pre>
 </section>
 <div id="tagbar"></div>
@@ -131,7 +161,9 @@ function matches(r){
   return query.split(",").map(t => t.trim()).filter(Boolean)
     .every(t => tags.includes(t) || hay.includes(t));
 }
-const shown = r => (!focus || r.source === focus) && !(hideDone && done.has(r.source)) && (filter==="all"||r.status===filter) && (kind==="all"||(r.kind||"illustration")===kind) && matches(r);
+const shown = r => (!focus || r.source === focus) && !(hideDone && done.has(r.source)) && (filter==="all"||r.status===filter) && (kind==="all"||kindOf(r)===kind) && matches(r);
+// older manifests stored drop caps as kind "ornament"; the label is authoritative
+const kindOf = r => r.label === "dropcap" ? "dropcap" : r.label === "title" ? "title" : (r.kind || "illustration");
 const next = {pending:"rejected", rejected:"accepted", accepted:"pending"};
 
 function card(r){
@@ -306,70 +338,152 @@ render();
 
 // ---- scrape panel
 const $ = id => document.getElementById(id);
+let sources = [], picked = new Set();
 $("scrapeToggle").onclick = () => { $("scrape").classList.toggle("open"); loadSources(); };
 async function loadSources(){
-  const res = await fetch("/api/sources"); const d = await res.json();
-  const sel = $("src"), keep = sel.value; sel.innerHTML = "";
+  const d = await (await fetch("/api/sources")).json();
   done = new Set(d.done_sources);
-  if (!d.sources.length) sel.innerHTML = `<option value="">No PDFs/ZIPs in ${d.dir}</option>`;
-  for (const x of d.sources) {
-    const o = document.createElement("option"); o.value = x.name;
-    o.textContent = (x.reviewed ? "★ " : x.done ? "✓ " : "   ") + x.name; sel.append(o);
-  }
-  if (keep) sel.value = keep;
+  sources = d.sources;
+  for (const n of [...picked]) if (!sources.some(x => x.name === n)) picked.delete(n);
   if (!d.yolo) for (const o of $("det").options) o.disabled = o.value==="yolo"||o.value==="both";
+  renderSources(d.dir);
 }
-let polling = null;
+function renderSources(dir){
+  const f = $("srcfilter").value.toLowerCase(), list = $("srclist");
+  list.innerHTML = sources.length ? "" : `<div style="padding:6px 10px;color:#888">No PDFs/ZIPs in ${esc(dir || "the sources folder")}</div>`;
+  for (const x of sources) {
+    if (f && !x.name.toLowerCase().includes(f)) continue;
+    const l = document.createElement("label");
+    l.title = x.reviewed ? "Marked done" : x.done ? "Already scraped" : "Not scraped yet";
+    l.innerHTML = `<input type="checkbox"${picked.has(x.name) ? " checked" : ""}><span class="st">${x.reviewed ? "★" : x.done ? "✓" : ""}</span><span>${esc(x.name)}</span>`;
+    l.querySelector("input").onchange = e => { e.target.checked ? picked.add(x.name) : picked.delete(x.name); selCount(); };
+    list.append(l);
+  }
+  selCount();
+}
+function selCount(){ $("selcount").textContent = picked.size ? `${picked.size} selected` : ""; }
+$("srcfilter").oninput = () => renderSources();
+$("selNew").onclick = () => { for (const x of sources) if (!x.done) picked.add(x.name); renderSources(); };
+$("selNone").onclick = () => { picked.clear(); renderSources(); };
+$("orn").onchange = () => { if ($("orn").checked) $("dc").checked = true; };
+
+let polling = null, finishedSeen = -1;
+const icon = {queued:"…", running:"▶", done:"✓", failed:"✗", stopped:"■"};
 async function poll(){
   const d = await (await fetch("/api/job")).json();
   $("log").textContent = d.log; $("log").scrollTop = $("log").scrollHeight;
-  $("run").disabled = d.running; $("stop").disabled = !d.running; $("prune").disabled = d.running;
-  $("jobstate").textContent = d.running ? `running: ${d.name}` : (d.name ? `${d.name}: ${d.returncode===0 ? "done" : "exited " + d.returncode}` : "");
-  if (!d.running && polling) { clearInterval(polling); polling = null; await reloadRecords(); loadSources(); }
+  $("stop").disabled = !d.busy; $("prune").disabled = d.busy;
+  const q = d.items, cur = q.find(i => i.state === "running");
+  const left = q.filter(i => i.state === "queued").length;
+  $("jobstate").textContent = cur ? `Running ${cur.name}${left ? ` · ${left} more queued` : ""}` : "";
+  const ql = $("qlist"); ql.innerHTML = "";
+  for (const i of q) {
+    const row = document.createElement("div"); row.className = "s-" + i.state;
+    row.innerHTML = `<span>${icon[i.state]}</span><span class="nm" title="${esc(i.name)}">${esc(i.name)}</span>` +
+      (i.state === "queued" ? `<button title="Remove from queue">×</button>` : i.state === "failed" ? `<span>exit ${i.returncode}</span>` : "");
+    row.querySelector("button")?.addEventListener("click", () => post("/api/queue/remove", {id: i.id}).then(poll));
+    ql.append(row);
+  }
+  // pull in new crops each time an issue finishes, not just at the end
+  const finished = q.filter(i => ["done", "failed", "stopped"].includes(i.state)).length;
+  if (finished !== finishedSeen) { if (finishedSeen >= 0) { await reloadRecords(); loadSources(); } finishedSeen = finished; }
+  if (!d.busy && polling) { clearInterval(polling); polling = null; }
 }
 async function reloadRecords(){ recs = await (await fetch("/api/records")).json(); render(); }
 function startPolling(){ if (!polling) polling = setInterval(poll, 1000); poll(); }
 $("run").onclick = async () => {
-  if (!$("src").value) return;
-  const res = await fetch("/api/extract", {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({
-    source: $("src").value, detector: $("det").value, pages: $("pages").value.trim(),
-    ornaments: $("orn").checked, debug: $("dbg").checked, force: $("force").checked})});
-  if (!res.ok) return alert(await res.text());
-  startPolling();
+  if (!picked.size) return alert("Tick one or more sources first.");
+  const d = await post("/api/extract", {
+    sources: [...picked], detector: $("det").value, pages: $("pages").value.trim(),
+    dropcaps: $("dc").checked, ornaments: $("orn").checked, debug: $("dbg").checked, force: $("force").checked});
+  if (!d) return;
+  if (d.skipped.length) alert(`Already queued, skipped:\\n${d.skipped.join("\\n")}`);
+  picked.clear(); renderSources(); startPolling();
 };
-$("stop").onclick = () => fetch("/api/stop", {method:"POST"});
+$("stop").onclick = () => { if (confirm("Stop the running scrape and clear the queue?")) post("/api/stop", {}).then(poll); };
+$("clearDone").onclick = () => post("/api/queue/clear", {}).then(poll);
 $("prune").onclick = async () => {
   if (!confirm("Move all rejected crops to _rejected/?")) return;
   const res = await fetch("/api/prune", {method:"POST"});
   if (!res.ok) return alert(await res.text());
   $("log").textContent = await res.text(); reloadRecords();
 };
-fetch("/api/job").then(r=>r.json()).then(d => { if (d.running) { $("scrape").classList.add("open"); loadSources(); startPolling(); } });
+fetch("/api/job").then(r=>r.json()).then(d => {
+  if (d.items.length) poll();
+  if (d.busy) { $("scrape").classList.add("open"); loadSources(); startPolling(); }
+});
 if (!recs.length) { $("scrape").classList.add("open"); loadSources(); }
 </script></body></html>
 """
 
 
-class Job:
-    """One background `pulpscrape extract` subprocess at a time."""
+class JobQueue:
+    """Runs queued `pulpscrape extract` jobs one at a time in a worker thread."""
 
     def __init__(self) -> None:
+        self.items: list[dict] = []  # {id, name, source, args, state, returncode}
+        self.lines: list[str] = [""]
         self.proc: subprocess.Popen | None = None
-        self.name = ""
-        self.lines: list[str] = []
-        self.lock = threading.Lock()
+        self.cond = threading.Condition()
+        self._next_id = 1
+        self._halt = False  # set by stop(): the running job was cancelled
+        threading.Thread(target=self._worker, daemon=True).start()
 
     @property
-    def running(self) -> bool:
-        return self.proc is not None and self.proc.poll() is None
+    def busy(self) -> bool:
+        return any(i["state"] in ("queued", "running") for i in self.items)
 
-    def start(self, name: str, args: list[str]) -> None:
-        self.name, self.lines = name, [""]
-        self.proc = subprocess.Popen(
-            [sys.executable, "-u", "-m", "pulpscrape.cli", *args],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        )
-        threading.Thread(target=self._pump, args=(self.proc,), daemon=True).start()
+    def add(self, name: str, source: str, args: list[str]) -> bool:
+        with self.cond:
+            if any(i["source"] == source and i["state"] in ("queued", "running") for i in self.items):
+                return False
+            self.items.append({"id": self._next_id, "name": name, "source": source, "args": args,
+                               "state": "queued", "returncode": None})
+            self._next_id += 1
+            self.cond.notify()
+            return True
+
+    def remove(self, item_id: int) -> None:
+        with self.cond:
+            self.items = [i for i in self.items if not (i["id"] == item_id and i["state"] == "queued")]
+
+    def clear_finished(self) -> None:
+        with self.cond:
+            self.items = [i for i in self.items if i["state"] in ("queued", "running")]
+
+    def stop(self) -> None:
+        """Cancel the running job and drop everything queued."""
+        with self.cond:
+            self.items = [i for i in self.items if i["state"] != "queued"]
+            if self.proc and self.proc.poll() is None:
+                self._halt = True
+                self.proc.terminate()
+
+    def _worker(self) -> None:
+        while True:
+            with self.cond:
+                while not (item := next((i for i in self.items if i["state"] == "queued"), None)):
+                    self.cond.wait()
+                item["state"] = "running"
+                self._halt = False
+                self._log_line(f"== {item['name']} ==")
+                self.proc = subprocess.Popen(
+                    [sys.executable, "-u", "-m", "pulpscrape.cli", *item["args"]],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                )
+            self._pump(self.proc)
+            rc = self.proc.wait()
+            with self.cond:
+                item["returncode"] = rc
+                item["state"] = "stopped" if self._halt else ("done" if rc == 0 else "failed")
+                self._log_line("")
+
+    def _log_line(self, text: str) -> None:
+        if self.lines[-1]:
+            self.lines.append("")
+        self.lines[-1] = text
+        self.lines.append("")
+        del self.lines[:-400]
 
     def _pump(self, proc: subprocess.Popen) -> None:
         # behave like a terminal: \r returns to the start of the current line so
@@ -377,7 +491,7 @@ class Job:
         stream = io.TextIOWrapper(proc.stdout, encoding="utf-8", errors="replace", newline="")
         cr = False
         while ch := stream.read(1):
-            with self.lock:
+            with self.cond:
                 if ch == "\n":
                     self.lines.append("")
                     cr = False
@@ -387,20 +501,16 @@ class Job:
                     if cr:
                         self.lines[-1], cr = "", False
                     self.lines[-1] += ch
+                if len(self.lines) > 500:
+                    del self.lines[:-400]
 
     def state(self) -> dict:
-        with self.lock:
-            log = "\n".join(self.lines[-200:]).rstrip("\n")
-        return {
-            "running": self.running,
-            "name": self.name,
-            "returncode": None if self.proc is None else self.proc.poll(),
-            "log": log,
-        }
-
-    def stop(self) -> None:
-        if self.running:
-            self.proc.terminate()
+        with self.cond:
+            return {
+                "busy": self.busy,
+                "items": [{k: i[k] for k in ("id", "name", "state", "returncode")} for i in self.items[-50:]],
+                "log": "\n".join(self.lines[-200:]).strip("\n"),
+            }
 
 
 def norm_tags(tags) -> list[str]:
@@ -476,7 +586,7 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
     out_dir = out_dir.resolve()
     src_dir = src_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    job = Job()
+    job = JobQueue()
     save_lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -583,19 +693,23 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                 return self._json({"deleted": len(gone)})
 
             if path == "/api/remove":
-                if job.running:
-                    return self._text("Wait for the extraction to finish", 409)
+                if job.busy:
+                    return self._text("Wait for the scrape queue to finish", 409)
                 with save_lock:
                     n = remove_source(out_dir, str(self._body().get("source", "")))
                 return self._json({"removed": n})
 
             if path == "/api/extract":
-                if job.running:
-                    return self._text("An extraction is already running", 409)
                 body = self._body()
-                src = (src_dir / str(body.get("source", ""))).resolve()
-                if src.parent != src_dir or not src.exists():
-                    return self._text("Unknown source", 400)
+                names = body.get("sources") or ([body["source"]] if body.get("source") else [])
+                srcs = []
+                for name in names:
+                    src = (src_dir / str(name)).resolve()
+                    if src.parent != src_dir or not src.exists():
+                        return self._text(f"Unknown source: {name}", 400)
+                    srcs.append(src)
+                if not srcs:
+                    return self._text("No sources selected", 400)
                 detector = body.get("detector", "auto")
                 if detector not in ("auto", "cv", "yolo", "both"):
                     return self._text("Bad detector", 400)
@@ -604,22 +718,26 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                     parse_page_spec(pages)
                 except ValueError:
                     return self._text(f"Bad page selection: {pages}", 400)
-                args = ["extract", str(src), "-o", str(out_dir), "-d", detector]
-                if pages:
-                    args += ["--pages", pages]
-                for flag in ("ornaments", "debug", "force"):
-                    if body.get(flag):
-                        args.append(f"--{flag}")
-                job.start(src.name, args)
-                return self._json({})
+                opts = ["-o", str(out_dir), "-d", detector] + (["--pages", pages] if pages else [])
+                opts += [f"--{f}" for f in ("dropcaps", "ornaments", "debug", "force") if body.get(f)]
+                skipped = [s.name for s in srcs if not job.add(s.name, str(s), ["extract", str(s), *opts])]
+                return self._json({"queued": len(srcs) - len(skipped), "skipped": skipped})
 
             if path == "/api/stop":
                 job.stop()
                 return self._json({})
 
+            if path == "/api/queue/remove":
+                job.remove(int(self._body().get("id", 0)))
+                return self._json({})
+
+            if path == "/api/queue/clear":
+                job.clear_finished()
+                return self._json({})
+
             if path == "/api/prune":
-                if job.running:
-                    return self._text("Wait for the extraction to finish", 409)
+                if job.busy:
+                    return self._text("Wait for the scrape queue to finish", 409)
                 with save_lock:
                     moved = prune(out_dir)
                 return self._text(f"Moved {moved} rejected crops to {out_dir / '_rejected'}")

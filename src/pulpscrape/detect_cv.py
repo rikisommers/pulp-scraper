@@ -48,6 +48,32 @@ class Analysis:
         return (int(b.x0 * self.s), int(b.y0 * self.s), int(b.x1 * self.s), int(b.y1 * self.s))
 
 
+def paper_rect(gray: np.ndarray) -> tuple[int, int, int, int] | None:
+    """Bounds of the paper when the scan includes dark scanner background around it.
+
+    Some scans show black margins or a dark gutter shadow beyond the page edge. As
+    ink, that frame is one huge non-text blob that wraps the page, so every page
+    would be detected as full-page art. Find the bright paper and return its box,
+    or None when there's no dark surround to remove.
+    """
+    h, w = gray.shape
+    bright = (gray > 140).astype(np.uint8)
+    k = max(3, int(0.02 * max(h, w)))  # close over text lines and small art
+    bright = cv2.morphologyEx(bright, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+    n, _, st, _ = cv2.connectedComponentsWithStats(bright, connectivity=8)
+    if n < 2:
+        return None
+    i = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+    x, y, bw, bh = (int(v) for v in st[i, :4])
+    if bw * bh < 0.5 * h * w:
+        return None  # no dominant bright paper (e.g. a dark full-page illustration)
+    outside = np.ones((h, w), bool)
+    outside[y:y + bh, x:x + bw] = False
+    if outside.mean() < 0.01 or np.median(gray[outside]) > 80:
+        return None  # nothing dark beyond the paper
+    return x, y, x + bw, y + bh
+
+
 def analyse(img: Image.Image) -> Analysis:
     gray = np.asarray(img.convert("L"))
     H, W = gray.shape
@@ -62,6 +88,12 @@ def analyse(img: Image.Image) -> Analysis:
     ink[-m:] = 0
     ink[:, :m] = 0
     ink[:, -m:] = 0
+    paper = paper_rect(blur)
+    if paper:  # drop the scanner background, with the usual margin inside the paper edge
+        x0, y0, x1, y1 = paper
+        keep = np.zeros_like(ink)
+        keep[y0 + m:y1 - m, x0 + m:x1 - m] = 1
+        ink *= keep
 
     _, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
     cw = stats[:, cv2.CC_STAT_WIDTH].astype(float)
@@ -105,14 +137,56 @@ def detect(img: Image.Image, a: Analysis | None = None) -> list[Box]:
         x, y, bw, bh = cv2.boundingRect(c)
         if bw < 6 * ch or bh < 6 * ch:
             continue
+        if _edge_strip(a, x, y, bw, bh):
+            continue  # gutter shadow / facing-page sliver along the scan edge, not art
         tone = smooth[y:y + bh, x:x + bw]
+        region = a.gray[y:y + bh, x:x + bw]
+        if (region > 150).mean() < 0.05 and np.median(region) < 40:
+            continue  # near-solid black: dark scan background or blank inside cover, not art
         if tone.std() < FLAT_STD and FLAT_MEDIAN[0] < np.median(tone) < FLAT_MEDIAN[1]:
             continue  # flat grey tint panel (sidebar, boxed text), not artwork
         tf = _text_frac(a, x, y, x + bw, y + bh)
         if tf > 0.6:  # mostly body text, e.g. a dense column
             continue
-        boxes.append(a.to_page(x, y, x + bw, y + bh, score=round(1.0 - tf, 3), detector="cv"))
+        label = "title" if _is_title(a, x, y, x + bw, y + bh) else "illustration"
+        boxes.append(a.to_page(x, y, x + bw, y + bh, score=round(1.0 - tf, 3), detector="cv", label=label))
     return boxes
+
+
+def _is_title(a: Analysis, x0: int, y0: int, x1: int, y1: int) -> bool:
+    """Display lettering: most non-text ink is large letters of a similar size.
+
+    Story headings like "MINUS PLANET" are big, solid, letter-shaped blobs; artwork
+    is irregular blobs, hatching and halftone. A heading drawn into the artwork
+    stays an illustration, since the art outweighs the letters.
+    """
+    ch = a.ch
+    ids, counts = np.unique(a.labels[y0:y1, x0:x1], return_counts=True)
+    keep = ids != 0
+    ids, counts = ids[keep], counts[keep]
+    if not len(ids):
+        return False
+    st = a.stats[ids]
+    hgt = st[:, cv2.CC_STAT_HEIGHT].astype(float)
+    wid = st[:, cv2.CC_STAT_WIDTH].astype(float)
+    letter = (hgt >= 1.5 * ch) & (hgt <= 12 * ch) & (wid <= 1.6 * hgt) & (wid >= 0.12 * hgt)
+    other = ~a.text[ids] & ~a.dot[ids] & ~letter
+    if letter.sum() < 4:
+        return False
+    lh = hgt[letter]
+    # allow two sizes of lettering (title + subtitle): compare against the main size
+    main = lh[lh >= 0.6 * np.median(lh)]
+    if len(main) < 4 or main.std() / main.mean() > 0.3:
+        return False
+    letter_ink, other_ink = counts[letter].sum(), counts[other].sum()
+    return letter_ink >= 0.7 * (letter_ink + other_ink)
+
+
+def _edge_strip(a: Analysis, x: int, y: int, bw: int, bh: int) -> bool:
+    """Tall thin region hugging the left/right edge (binding shadow, facing-page sliver).
+    Only vertical: wide bands at the top are often real header art."""
+    near = 0.08
+    return bw < 0.12 * a.w and bh > 0.6 * a.h and (x < near * a.w or x + bw > (1 - near) * a.w)
 
 
 # --- ornaments ---------------------------------------------------------------
@@ -184,8 +258,8 @@ def detect_ornaments(img: Image.Image, exclude: list[Box], a: Analysis | None = 
         below = _text_density(a, x0, y1, x1, y1 + int(1.0 * ch))
 
         label = None
-        if 0.4 <= aspect <= 2.0 and bh <= 9 * ch and right > 0.04 and left < 0.02:
-            label = "dropcap"  # text flows to its right, column edge to its left
+        if 0.4 <= aspect <= 2.0 and bh <= 9 * ch and left < 0.02 and _is_dropcap(a, x0, y0, x1, y1):
+            label = "dropcap"
         elif (aspect >= 1.5 and bh <= 6 * ch and left_far < 0.02 and right_far < 0.02
               and above < 0.05 and below < 0.05):
             label = "ornament"  # sits on its own row: no text beside it, a gap above and below
@@ -194,6 +268,41 @@ def detect_ornaments(img: Image.Image, exclude: list[Box], a: Analysis | None = 
         if label:
             out.append(a.to_page(x0, y0, x1, y1, label=label, detector="cv-orn", score=1.0))
     return out
+
+
+def _is_dropcap(a: Analysis, x0: int, y0: int, x1: int, y1: int) -> bool:
+    """One large letter with body text running beside its whole height.
+
+    Rejects headline fragments (several large letters, or large letters beside
+    it rather than body text), ad copy and numbered bullets.
+    """
+    ch = a.ch
+    if y1 - y0 < max(3.5 * ch, 0.03 * a.h):  # real ones are ~5-6 text lines, ~4% of page height
+        return False
+    ids = np.unique(a.labels[y0:y1, x0:x1])
+    ids = ids[ids != 0]
+    hs = a.stats[ids, cv2.CC_STAT_HEIGHT].astype(float)
+    large = ids[hs >= 1.5 * ch]
+    if len(large) == 0:
+        return False
+    tallest = a.stats[large, cv2.CC_STAT_HEIGHT].max()
+    if len(large) > 2 or tallest < 0.8 * (y1 - y0):
+        return False  # several big letters = a word of display type
+    if (hs >= 0.35 * (y1 - y0)).sum() > 1:
+        return False  # a second sizeable shape inside: a short word ("ho", "Jobs") or a circled digit
+    # body text beside the top and the bottom half (a drop cap spans 2+ text lines)
+    mid = (y0 + y1) // 2
+    gx0, gx1 = x1 + int(0.3 * ch), x1 + int(4 * ch)
+    if _text_density(a, gx0, y0, gx1, mid) < 0.05 or _text_density(a, gx0, mid, gx1, y1) < 0.05:
+        return False
+    # no letters of similar size right beside it (that'd be the rest of a headline);
+    # merged body-text glyphs can be a couple of lines tall, so compare to its own height
+    strip = a.labels[y0:y1, max(0, gx0):min(a.w, gx1)]
+    nb = np.unique(strip)
+    nb = nb[nb != 0]
+    if len(nb) and (a.stats[nb, cv2.CC_STAT_HEIGHT] >= 0.6 * (y1 - y0)).any():
+        return False
+    return True
 
 
 def _overlap(x0: int, y0: int, x1: int, y1: int, e: tuple[int, int, int, int]) -> float:

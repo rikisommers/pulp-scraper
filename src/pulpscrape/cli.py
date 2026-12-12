@@ -50,7 +50,8 @@ def main() -> None:
     ex.add_argument("--conf", type=float, default=0.25, help="yolo confidence threshold")
     ex.add_argument("--no-cover", action="store_true", help="don't save page 1 as a whole-page cover crop")
     ex.add_argument("--ornaments", action="store_true",
-                    help="also extract drop caps, dividers and small spot art (saved to <mag>/ornaments/)")
+                    help="also extract drop caps, dividers and small spot art (<mag>/dropcaps/, <mag>/ornaments/)")
+    ex.add_argument("--dropcaps", action="store_true", help="also extract drop caps only (<mag>/dropcaps/)")
     ex.add_argument("--debug", action="store_true", help="save page previews with boxes to OUT/_debug")
     ex.add_argument("--force", action="store_true", help="re-extract PDFs already in the manifest")
 
@@ -70,7 +71,7 @@ def main() -> None:
             out=Path(a.out), detector=a.detector, dpi=a.dpi, pages=parse_page_spec(a.pages),
             min_area=a.min_area, pad=a.pad, fmt=a.fmt, dedupe=a.dedupe, device=a.device,
             conf=a.conf, debug=a.debug, force=a.force, cover=not a.no_cover,
-            ornaments=a.ornaments,
+            ornaments=a.ornaments, dropcaps=a.dropcaps,
         ))
     elif a.cmd == "review":
         from .review import serve

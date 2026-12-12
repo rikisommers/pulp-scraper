@@ -21,7 +21,8 @@ uv run pulpscrape extract samples/astounding-1952-03.pdf --pages 1-20 --debug
 # a whole folder
 uv run pulpscrape extract ~/Pulps -o out
 
-# also grab drop caps, dividers and small spot art
+# also grab drop caps only, or drop caps + dividers + small spot art
+uv run pulpscrape extract ~/Pulps -o out --dropcaps
 uv run pulpscrape extract ~/Pulps -o out --ornaments
 
 # review: click a crop to cycle pending -> rejected -> accepted
@@ -38,7 +39,9 @@ Output:
 out/
   manifest.jsonl            one record per crop: pdf, page, bbox, detector, score, phash, status
   <pdf-name>/<pdf-name>_p047_01.png
-  <pdf-name>/ornaments/<pdf-name>_p047_o02.png   (with --ornaments)
+  <pdf-name>/titles/<pdf-name>_p012_t01.png      standalone heading lettering
+  <pdf-name>/dropcaps/<pdf-name>_p047_d02.png    (with --dropcaps or --ornaments)
+  <pdf-name>/ornaments/<pdf-name>_p047_o03.png   (with --ornaments)
   _debug/<pdf-name>_p047.jpg   (with --debug) previews: red = illustration, blue = ornament
   _rejected/...             (after prune)
 ```
@@ -46,6 +49,10 @@ out/
 ## Review page
 
 - Click an image to cycle **pending → rejected → accepted**.
+- **Scrape…** panel: tick one or more sources (✓ scraped, ★ done; **Select unscraped** picks all new
+  ones), choose options, **Add to queue**. Jobs run one at a time; new crops appear as each issue
+  finishes. × removes a queued item, **Stop all** cancels the running one and clears the queue.
+- Kind filters: **Art**, **Titles**, **Drop caps**, **Ornaments**.
 - **Issues / Wall**: Issues is a grid of scraped issues (cover, counts, progress bar); click one to
   open just that issue. Wall shows everything, grouped by issue: click an issue's name to
   collapse/expand it (remembered), or use **Expand all / Collapse all**.
@@ -74,12 +81,19 @@ out/
 
 A second pass for elements the illustration pass is too coarse for. Each gets a `label`:
 
-- `dropcap`: square-ish, 2–9 text lines tall, text to its right, column edge to its left
+- `dropcap`: one large letter (~4–9 text lines tall), body text beside its full height, column edge to
+  its left, no similar-sized letters next to it. Saved to `dropcaps/`. `--dropcaps` extracts just these.
 - `ornament`: wide band sitting on its own row (no text beside it, a gap above and below), e.g. dividers
 - `spot`: other small free-standing art
 
 Rows of large similar letters (headlines) are skipped. Repeated dividers/headers are deduped, so
 you get one copy each. Use the review page's **Ornaments** filter to check them.
+
+## Titles
+
+Main-pass boxes that are mostly large lettering of one size (story headings like "Startling",
+"Conquest") are labelled `title` and saved to `titles/`. A heading drawn into artwork stays an
+illustration.
 
 Page 1 is saved whole as the cover (`--no-cover` to turn off).
 
@@ -92,3 +106,4 @@ Page 1 is saved whole as the cover (`--no-cover` to turn off).
 | Same header art repeated each story | already deduped; raise `--dedupe` to be looser |
 | Divider missed because it sits close to text | it needs about one line of white space above and below; tweak `detect_ornaments` in `detect_cv.py` |
 | Crops cut too tight | `--pad 0.015` |
+| Every page saved as `fullpage` | the scan has a dark border; `cv` now detects the paper and ignores the border. Re-extract the issue |

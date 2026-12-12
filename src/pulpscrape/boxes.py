@@ -40,7 +40,8 @@ class Box:
             min(self.x0, o.x0), min(self.y0, o.y0),
             max(self.x1, o.x1), max(self.y1, o.y1),
             score=max(self.score, o.score),
-            label=self.label,
+            # a heading merged with artwork is artwork
+            label=self.label if self.label == o.label else "illustration",
             detector="+".join(dets),
         )
 

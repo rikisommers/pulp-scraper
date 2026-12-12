@@ -17,6 +17,14 @@ from .pages import iter_pages, page_count
 
 
 SMALL_LABELS = {"dropcap", "ornament", "spot"}
+# label -> (manifest kind, subfolder under the issue folder, filename marker)
+KINDS = {
+    "dropcap": ("dropcap", "dropcaps", "d"),
+    "ornament": ("ornament", "ornaments", "o"),
+    "spot": ("ornament", "ornaments", "o"),
+    "title": ("title", "titles", "t"),
+}
+DEFAULT_KIND = ("illustration", "", "")
 
 
 @dataclass
@@ -35,6 +43,7 @@ class Options:
     force: bool = False
     cover: bool = True  # save page 1 whole
     ornaments: bool = False  # also extract drop caps, dividers, spot art
+    dropcaps: bool = False  # extract drop caps only (subset of ornaments)
 
 
 def slug(s: str) -> str:
@@ -110,11 +119,13 @@ def run(pdfs: list[Path], opt: Options) -> None:
             if opt.cover and page.index == 0:
                 boxes = [Box(0, 0, img.width, img.height, label="cover", detector="cover")]
             else:
-                a = detect_cv.analyse(img) if (detector != "yolo" or opt.ornaments) else None
+                small = opt.ornaments or opt.dropcaps
+                a = detect_cv.analyse(img) if (detector != "yolo" or small) else None
                 boxes = finalize(detect(img, detector, opt, a), img.width, img.height,
                                  min_area_frac=opt.min_area, pad_frac=opt.pad)
-                if opt.ornaments:
-                    boxes += ornaments(img, boxes, a)
+                if small:
+                    extra = ornaments(img, boxes, a)
+                    boxes += extra if opt.ornaments else [b for b in extra if b.label == "dropcap"]
             if opt.debug:
                 _debug_image(img, boxes, opt.out / "_debug" / f"{stem}_p{page.index + 1:03d}.jpg")
 
@@ -125,9 +136,9 @@ def run(pdfs: list[Path], opt: Options) -> None:
                     dupes += 1
                     continue
                 hashes.append(ph)
-                small = b.label in SMALL_LABELS
-                name = f"{stem}_p{page.index + 1:03d}_{'o' if small else ''}{n:02d}.{opt.fmt}"
-                rel = f"{stem}/ornaments/{name}" if small else f"{stem}/{name}"
+                kind, sub, mark = KINDS.get(b.label, DEFAULT_KIND)
+                name = f"{stem}_p{page.index + 1:03d}_{mark}{n:02d}.{opt.fmt}"
+                rel = f"{stem}/{sub}/{name}" if sub else f"{stem}/{name}"
                 (opt.out / rel).parent.mkdir(exist_ok=True)
                 save_kw = {"quality": 92} if opt.fmt in ("jpg", "jpeg", "webp") else {}
                 crop.save(opt.out / rel, **save_kw)
@@ -135,7 +146,7 @@ def run(pdfs: list[Path], opt: Options) -> None:
                 man.append({
                     "id": rel,
                     "file": rel,
-                    "kind": "ornament" if small else "illustration",
+                    "kind": kind,
                     "source": source,
                     "pdf": pdf.name,
                     "page": page.index + 1,
