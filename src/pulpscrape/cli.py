@@ -57,6 +57,7 @@ def main() -> None:
     rv = sub.add_parser("review", help="open the review page for an output folder")
     rv.add_argument("out", nargs="?", default="out")
     rv.add_argument("--port", type=int, default=8765)
+    rv.add_argument("--sources", default="samples", help="folder of PDFs/ZIPs offered in the Scrape panel")
 
     pr = sub.add_parser("prune", help="move rejected crops to OUT/_rejected")
     pr.add_argument("out", nargs="?", default="out")
@@ -74,11 +75,12 @@ def main() -> None:
     elif a.cmd == "review":
         from .review import serve
 
-        serve(Path(a.out), a.port)
+        serve(Path(a.out), a.port, Path(a.sources))
     elif a.cmd == "prune":
         from .review import prune
 
-        prune(Path(a.out))
+        out = Path(a.out)
+        print(f"Moved {prune(out)} rejected crops to {out / '_rejected'}")
 
 
 if __name__ == "__main__":

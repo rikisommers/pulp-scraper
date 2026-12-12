@@ -25,6 +25,7 @@ uv run pulpscrape extract ~/Pulps -o out
 uv run pulpscrape extract ~/Pulps -o out --ornaments
 
 # review: click a crop to cycle pending -> rejected -> accepted
+# the Scrape… button runs extract from the browser on files in samples/ (--sources DIR to change)
 uv run pulpscrape review out
 
 # move rejected crops out of the way
@@ -41,6 +42,22 @@ out/
   _debug/<pdf-name>_p047.jpg   (with --debug) previews: red = illustration, blue = ornament
   _rejected/...             (after prune)
 ```
+
+## Review page
+
+- Click an image to cycle **pending → rejected → accepted**.
+- **Issues / Wall**: Issues is a grid of scraped issues (cover, counts, progress bar); click one to
+  open just that issue. Wall shows everything, grouped by issue: click an issue's name to
+  collapse/expand it (remembered), or use **Expand all / Collapse all**.
+- 🗑 on a crop (shows on hover) deletes that image file and its record. Shift-click skips the confirm.
+- **Tags**: type in a card's `+ tag` box and press Enter (commas for several). Click × on a chip to remove it.
+- **Search** box: comma-separated terms; each must match a tag exactly or appear in the issue
+  name / label / `p12`. Click a tag in the tag bar to add or remove it from the search.
+- **Tag shown / Untag shown**: apply tags to every crop currently shown (filter or search first).
+- Tags are stored in `manifest.jsonl` as `"tags": [...]`, lowercased.
+- Each issue heading has **Mark done** (★, saved in `out/done.json`; **Hide done** filters them out)
+  and **Remove scrape** (deletes that issue's crops, debug previews and records, tags included;
+  the source PDF is untouched). In the Scrape picker, ✓ = scraped, ★ = marked done.
 
 ## Detectors
 

@@ -86,6 +86,7 @@ def run(pdfs: list[Path], opt: Options) -> None:
 
     for pdf in pdfs:
         source = str(pdf.resolve())
+        carry: dict[str, dict] = {}  # review work (status, tags) kept across --force re-extracts
         stem = slug(re.sub(r"_(jp2|jpg|tif|images)$", "", pdf.stem if pdf.is_file() else pdf.name))
         if source in man.sources():
             if not opt.force:
@@ -93,6 +94,7 @@ def run(pdfs: list[Path], opt: Options) -> None:
                 continue
             for r in man.drop_source(source):
                 (opt.out / r["file"]).unlink(missing_ok=True)
+                carry[r["id"]] = {"status": r["status"], "tags": r.get("tags", [])}
             man.save()
             hashes = [from_hex(r["phash"]) for r in man.records if r.get("phash")]
 
@@ -145,6 +147,8 @@ def run(pdfs: list[Path], opt: Options) -> None:
                     "score": b.score,
                     "phash": to_hex(ph),
                     "status": "pending",
+                    "tags": [],
+                    **carry.get(rel, {}),
                 })
             print(f"\r{pdf.name}: page {page.index + 1}/{total}  crops {kept}  dupes {dupes}", end="", flush=True)
         print()
