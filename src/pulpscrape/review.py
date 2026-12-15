@@ -62,6 +62,21 @@ PAGE = """<!DOCTYPE html>
  #log{background:#0e0e11;color:#aab;font:12px ui-monospace,monospace;padding:8px;border-radius:6px;max-height:180px;overflow:auto;white-space:pre-wrap;margin:0}
  #log:empty{display:none}
  #jobstate{color:#999}
+ #export{display:none;padding:12px 16px;border-bottom:1px solid #333;background:#1c1c21}
+ #export.open{display:block}
+ #export .row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:10px}
+ #export input[type=text],#export select{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px}
+ #export .hint{color:#888;font-size:12px}
+ #xsum{margin:4px 0 10px;font-size:13px}
+ #xsum .ok{color:#7fd9a6}#xsum .warn{color:#f5c542}#xsum .error{color:#f08a8d}
+ #xsum .note{color:#999}
+ #xsamples{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-bottom:10px}
+ #xsamples div{background:#222228;border-radius:8px;overflow:hidden;font-size:12px;color:#bbb}
+ #xsamples img{width:100%;height:120px;object-fit:contain;background:#fff;display:block}
+ #xsamples p{margin:0;padding:6px 8px;line-height:1.35}
+ #xlog{background:#0e0e11;color:#aab;font:12px ui-monospace,monospace;padding:8px;border-radius:6px;max-height:140px;overflow:auto;white-space:pre-wrap;margin:0}
+ #xlog:empty{display:none}
+ .chip.style{background:#4a3a24;color:#f3d9a8}
  header{flex-wrap:wrap}
  input.t{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px}
  #tagbar{padding:8px 16px;border-bottom:1px solid #333;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -135,6 +150,7 @@ PAGE = """<!DOCTYPE html>
  <button id="bulkRemove" title="Remove these tags from every crop shown">Untag shown</button>
  <span id="count"></span>
  <button id="scrapeToggle">Scrape…</button>
+ <button id="exportToggle" title="Build a LoRA training set from reviewed crops">Export…</button>
 </header>
 <section id="scrape">
  <div class="row" style="align-items:flex-start">
@@ -165,6 +181,33 @@ PAGE = """<!DOCTYPE html>
  </div>
  <div id="jobstate" style="margin-bottom:6px"></div>
  <pre id="log"></pre>
+</section>
+<section id="export">
+ <div class="row">
+  <label>Name <input type="text" id="xname" list="xnames" placeholder="e.g. astounding37" size="16"></label>
+  <datalist id="xnames"></datalist>
+  <label>Trains <select id="xfocus"><option value="style">a style</option><option value="subject">a subject</option></select></label>
+  <label>Trigger <input type="text" id="xtrig" placeholder="e.g. pulpart" size="12"></label>
+  <label id="xsubjwrap">Subject tags <input type="text" id="xsubj" placeholder="e.g. robot" size="14"></label>
+  <label>Style phrase <input type="text" id="xstyle" placeholder="e.g. pulp magazine (optional)" size="22"></label>
+ </div>
+ <div class="row">
+  <label>Crops <select id="xscope">
+   <option value="all">All accepted art</option><option value="shown">Shown now</option><option value="selected">Selected</option>
+  </select></label>
+  <label>Format <select id="xpreset">
+   <option value="replicate">Replicate Flux (zip)</option><option value="flat">Plain folder</option><option value="kohya">kohya_ss</option>
+  </select></label>
+  <label>Captions <select id="xcap">
+   <option value="natural">Sentence (Flux)</option><option value="tags">Tag list</option><option value="none">None (trainer autocaptions)</option>
+  </select></label>
+  <label>Min side <select id="xmin"><option>1024</option><option>768</option><option>512</option></select></label>
+  <button id="xrun">Export</button>
+ </div>
+ <div class="hint" id="xhint"></div>
+ <div id="xsum"></div>
+ <div id="xsamples"></div>
+ <pre id="xlog"></pre>
 </section>
 <div id="tagbar"></div>
 <div id="viewbar">
@@ -226,7 +269,7 @@ function card(r, inLb){
   const c = document.createElement("div"); c.className = "card " + r.status;
   c.innerHTML = `${inLb ? "" : `<input type="checkbox" class="pick" title="Select (Shift-click: select a range)"${picks.has(r.id) ? " checked" : ""}>`}<button class="del" title="Delete this image from the output folder (Shift-click: no confirm)">🗑</button><img loading="lazy"${inLb ? "" : ` class="zoom" title="Open in gallery"`} src="${inLb ? imgUrl(r) : thumbUrl(r)}" ${inLb ? "" : `onerror="this.onerror=null;this.src='${imgUrl(r)}'"`}>
     <div class="m" title="Click: pending -> rejected -> accepted"><span>p${r.page} · ${esc(r.label)}</span><span>${esc(r.detector)} ${r.score}</span></div>
-    <div class="tags">${(r.tags||[]).map(t => `<span class="chip" data-t="${esc(t)}">${esc(t)}<span class="x" title="Remove tag">×</span></span>`).join("")}
+    <div class="tags">${(r.tags||[]).map(t => `<span class="chip${t.startsWith("style:") ? " style" : ""}" data-t="${esc(t)}">${esc(t)}<span class="x" title="Remove tag">×</span></span>`).join("")}
       <input placeholder="+ tag" title="Enter to add; commas for several"></div>`;
   c.querySelector(".del").onclick = e => { e.stopPropagation(); deleteImages([r], e.shiftKey); };
   if (!inLb) c.querySelector("img").onclick = () => openLightbox(r);
@@ -255,7 +298,7 @@ function renderTagbar(){
   const active = query.split(",").map(t => t.trim());
   const bar = document.getElementById("tagbar");
   bar.innerHTML = Object.entries(counts).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))
-    .map(([t, n]) => `<span class="chip${active.includes(t) ? " on" : ""}" data-t="${esc(t)}">${esc(t)} <span class="n">${n}</span></span>`).join("");
+    .map(([t, n]) => `<span class="chip${active.includes(t) ? " on" : ""}${t.startsWith("style:") ? " style" : ""}" data-t="${esc(t)}">${esc(t)} <span class="n">${n}</span></span>`).join("");
   for (const ch of bar.querySelectorAll(".chip")) ch.onclick = () => toggleQueryTag(ch.dataset.t);
 }
 function updateCount(){
@@ -336,6 +379,7 @@ function syncPicks(){
   }
   document.body.classList.toggle("selecting", picks.size > 0);
   document.querySelector("#selbar .n").textContent = `${picks.size} selected`;
+  if (typeof xSchedule === "function") xSchedule();
 }
 function pickClick(id, on, range){
   if (range && lastPick) {
@@ -497,7 +541,7 @@ function refresh(rs){
   const inView = r => view === "wall" && (focus || !collapsed.has(r.source));
   if (view !== "wall" || rs.some((r, i) => shown(r) !== !!olds[i] && inView(r))) return render();
   rs.forEach((r, i) => olds[i]?.replaceWith(card(r)));
-  renderTagbar(); updateCount();
+  renderTagbar(); updateCount(); xSchedule();
 }
 async function post(url, body){
   const res = await fetch(url, {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify(body)});
@@ -592,6 +636,7 @@ const icon = {queued:"…", running:"▶", done:"✓", failed:"✗", stopped:"�
 async function poll(){
   const d = await (await fetch("/api/job")).json();
   $("log").textContent = d.log; $("log").scrollTop = $("log").scrollHeight;
+  if (d.items.some(i => i.name.startsWith("Export "))) { $("xlog").textContent = d.log; $("xlog").scrollTop = $("xlog").scrollHeight; }
   $("stop").disabled = !d.busy; $("prune").disabled = d.busy;
   const q = d.items, cur = q.find(i => i.state === "running");
   const left = q.filter(i => i.state === "queued").length;
@@ -606,7 +651,7 @@ async function poll(){
   }
   // pull in new crops each time an issue finishes, not just at the end
   const finished = q.filter(i => ["done", "failed", "stopped"].includes(i.state)).length;
-  if (finished !== finishedSeen) { if (finishedSeen >= 0) { await reloadRecords(); loadSources(); } finishedSeen = finished; }
+  if (finished !== finishedSeen) { if (finishedSeen >= 0) { await reloadRecords(); loadSources(); if (xOpen()) xLoadExports(); } finishedSeen = finished; }
   if (!d.busy && polling) { clearInterval(polling); polling = null; }
 }
 async function reloadRecords(){ recs = await (await fetch("/api/records")).json(); render(); }
@@ -633,6 +678,76 @@ fetch("/api/job").then(r=>r.json()).then(d => {
   if (d.busy) { $("scrape").classList.add("open"); loadSources(); startPolling(); }
 });
 if (!recs.length) { $("scrape").classList.add("open"); loadSources(); }
+
+// ---- export panel: LoRA training set from reviewed crops
+const xFields = ["xname", "xfocus", "xtrig", "xsubj", "xstyle", "xscope", "xpreset", "xcap", "xmin"];
+let xTimer = null, xExports = [];
+const xOpen = () => $("export").classList.contains("open");
+function xBody(){
+  const scope = $("xscope").value;
+  const ids = scope === "selected" ? [...picks] : scope === "shown" ? recs.filter(shown).map(r => r.id) : [];
+  return {name: $("xname").value.trim() || "preview", trigger: $("xtrig").value.trim(), focus: $("xfocus").value,
+    subject: normTags($("xsubj").value), style: $("xstyle").value.trim(), scope, ids,
+    preset: $("xpreset").value, captions: $("xcap").value, min_side: +$("xmin").value};
+}
+function xHint(){
+  const subj = $("xfocus").value === "subject";
+  $("xsubjwrap").style.display = subj ? "" : "none";
+  $("xhint").textContent = subj
+    ? "Subject: pick crops of one subject in many looks. The trigger stands for the subject tags; captions spell out the look (style: tags) and the rest of the scene."
+    : "Style: pick crops in one look with varied content. The trigger takes the look; captions describe the content, and style: tags are left out.";
+}
+function xSchedule(){  // may run during the first render, before the consts below exist
+  if (document.getElementById("export").classList.contains("open")) { clearTimeout(xTimer); xTimer = setTimeout(xPreview, 250); } }
+async function xPreview(){
+  const body = xBody();
+  if (body.scope !== "all" && !body.ids.length) {
+    $("xsum").innerHTML = `<span class="error">Nothing ${body.scope === "selected" ? "selected" : "shown"}.</span>`;
+    $("xsamples").innerHTML = ""; return;
+  }
+  const res = await fetch("/api/export/preview", {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify(body)});
+  if (!res.ok) { $("xsum").innerHTML = `<span class="error">${esc(await res.text())}</span>`; return; }
+  const d = await res.json();
+  const notes = [];
+  if (d.below_min_side) notes.push(`${d.below_min_side} under ${body.min_side}px (kept, softer detail)`);
+  if (d.too_small) notes.push(`${d.too_small} too small, skipped`);
+  if (d.duplicates) notes.push(`${d.duplicates} near-duplicates dropped`);
+  if (d.unreadable) notes.push(`${d.unreadable} unreadable`);
+  $("xsum").innerHTML = `<span class="${d.size_check.level}">${esc(d.size_check.message)}</span>` +
+    (notes.length ? ` <span class="note">· ${esc(notes.join(" · "))}</span>` : "");
+  $("xsamples").innerHTML = d.samples.map(x =>
+    `<div><img loading="lazy" src="/thumb/${encodeURI(x.file)}${x.v ? "?v=" + x.v : ""}"><p>${x.caption === null ? "<i>no caption</i>" : esc(x.caption)}</p></div>`).join("");
+}
+async function xLoadExports(){
+  xExports = await (await fetch("/api/exports")).json();
+  $("xnames").innerHTML = xExports.map(e => `<option value="${esc(e.name)}">${e.count} images · ${esc((e.updated || "").slice(0, 10))}</option>`).join("");
+}
+function xApply(st){
+  $("xtrig").value = st.trigger || ""; $("xstyle").value = st.style || ""; $("xfocus").value = st.focus || "style";
+  $("xsubj").value = (st.subject || []).join(", "); $("xpreset").value = st.preset || "replicate";
+  $("xcap").value = st.captions || "natural"; $("xmin").value = String(st.min_side || 1024);
+}
+$("exportToggle").onclick = () => {
+  $("export").classList.toggle("open");
+  if (xOpen()) { xLoadExports(); xHint(); xPreview(); }
+};
+for (const id of xFields) $(id).addEventListener(id === "xname" ? "change" : "input", () => {
+  if (id === "xname") { const e = xExports.find(e => e.name === $("xname").value.trim()); if (e) xApply(e.settings); }
+  store.set("export", Object.fromEntries(xFields.map(f => [f, $(f).value])));
+  xHint(); xSchedule();
+});
+for (const id of ["xfocus", "xscope", "xpreset", "xcap", "xmin"]) $(id).addEventListener("change", () => $(id).dispatchEvent(new Event("input")));
+for (const [f, v] of Object.entries(store.get("export", {}))) if ($(f) && v !== undefined) $(f).value = v;
+$("xrun").onclick = async () => {
+  const body = xBody();
+  if (!$("xname").value.trim()) return alert("Give the export a name first.");
+  if (!body.trigger && !confirm("No trigger word: the LoRA will apply without one. Export anyway?")) return;
+  if (body.focus === "subject" && !body.subject.length && body.scope === "all")
+    return alert("Subject focus needs subject tags: the tags the trigger stands for.");
+  const d = await post("/api/export", body);
+  if (!d) return;
+  $("xlog").textContent = "Queued…"; startPolling();
+};
 </script></body></html>
 """
 
@@ -869,6 +984,24 @@ def remove_source(out_dir: Path, source: str) -> int:
     return len(dropped)
 
 
+def export_options(body: dict):
+    """ExportOptions from the Export panel; scope "all" uses the default filters, otherwise explicit ids."""
+    from .export import ExportOptions
+
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise ValueError("Give the export a name")
+    ids = [str(i) for i in body.get("ids") or []]
+    if body.get("scope") in ("selected", "shown") and not ids:
+        raise ValueError("Nothing in scope: select or show some crops first")
+    return ExportOptions(
+        name=name, preset=str(body.get("preset") or "replicate"), trigger=str(body.get("trigger") or "").strip(),
+        style=str(body.get("style") or "").strip(), focus=str(body.get("focus") or "style"),
+        subject=norm_tags(body.get("subject") or []), captions=str(body.get("captions") or "natural"),
+        min_side=int(body.get("min_side") or 1024), ids=ids,
+    )
+
+
 def list_sources(src_dir: Path, scraped: set[str], reviewed: set[str]) -> list[dict]:
     if not src_dir.is_dir():
         return []
@@ -948,6 +1081,10 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                 })
             if path == "/api/job":
                 return self._json(job.state())
+            if path == "/api/exports":
+                from .export import list_exports
+
+                return self._json(list_exports(out_dir / "exports"))
             if path.startswith("/thumb/"):
                 try:
                     t = thumbnail(out_dir, path[7:])
@@ -1065,6 +1202,31 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                 opts += [f"--{f}" for f in ("dropcaps", "ornaments", "debug", "force") if body.get(f)]
                 skipped = [s.name for s in srcs if not job.add(s.name, str(s), ["extract", str(s), *opts])]
                 return self._json({"queued": len(srcs) - len(skipped), "skipped": skipped})
+
+            if path in ("/api/export/preview", "/api/export"):
+                from . import export as xp
+
+                body = self._body()
+                try:
+                    opt = export_options(body)
+                    if path == "/api/export/preview":
+                        return self._json(xp.preview(out_dir, opt))
+                    xp._check(opt)
+                except (ValueError, TypeError) as e:
+                    return self._text(str(e), 400)
+                if opt.focus == "subject" and not (opt.subject or opt.ids):
+                    return self._text("Subject focus needs subject tags (what the trigger stands for)", 400)
+                key = xp.slug(opt.name)
+                ids_file = out_dir / "exports" / "_ids" / f"{key}.txt"
+                ids_file.parent.mkdir(parents=True, exist_ok=True)
+                ids_file.write_text("\n".join(opt.ids))
+                args = ["export", str(out_dir), "-n", opt.name, "--preset", opt.preset, "-t", opt.trigger,
+                        "-s", opt.style, "--focus", opt.focus, "--subject", ",".join(opt.subject),
+                        "--captions", opt.captions, "--min-side", str(opt.min_side), "--ids", str(ids_file),
+                        "--issues", "", "--tags", "", "--status", opt.status, "--kinds", ",".join(opt.kinds)]
+                if not job.add(f"Export {opt.name}", f"export:{key}", args):
+                    return self._text(f"Export {opt.name} is already queued", 409)
+                return self._json({"queued": 1})
 
             if path == "/api/stop":
                 job.stop()

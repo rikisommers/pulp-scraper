@@ -1,12 +1,19 @@
 # Plan: export sets to LoRA training datasets
 
-Status: **phase 1 built** (`pulpscrape export`, see README). Phases 2–4 not started.
+Status: **phase 1 built** (`pulpscrape export`, see README). **Phase 2 in progress:** Export panel, live preview and style/subject focus built; caption editing not yet. Phases 3–4 not started.
 
 **First target: Flux LoRA on Replicate** (`ostris/flux-dev-lora-trainer`). Phase 1 defaults:
 - preset `replicate`;
 - natural-language captions;
 - minimum side 1024 (warns below 1024, skips below 512);
 - output is a zip ready to upload.
+
+**Target pipeline: Flux still → HunyuanVideo.** A Flux style LoRA makes stills; HunyuanVideo
+(image-to-video) animates them. HunyuanVideo can also be trained as a LoRA on the same stills
+(image-only datasets work in diffusion-pipe and musubi-tuner), which helps keep the style while things move.
+
+**Not pulp-only.** Pulp magazines are the first source, but the export must work for any style
+(any scanned source). Nothing in captions or presets should assume pulp; style words come from the export settings.
 
 ## Goal
 
@@ -56,6 +63,18 @@ change the folder layout and the small config file written next to it.
 - **Balance between sets** (kohya preset): pick per-issue repeats so a 60-crop issue doesn't drown
   out a 10-crop one. The option is "equal weight per issue" or "equal weight per image".
 
+## Style vs subject LoRAs
+
+A LoRA learns what the captions leave out, so the two kinds need opposite captions. Tags are split by prefix:
+`style:<word>` describes the look (`style:halftone`, `style:woodcut`); every other tag describes content.
+
+| Focus | Pick crops | Trigger stands for | Captions include | Captions leave out |
+|---|---|---|---|---|
+| `style` (default) | one look, varied content | the look | content tags | `style:` tags |
+| `subject` | one subject, varied looks | the `--subject` tags | `style:` tags, other content | the subject tags |
+
+The style phrase (`--style`) is used in both; leave it empty for a style LoRA if the trigger should carry everything.
+
 ## Image processing
 
 - Convert to RGB. Scans are often grayscale, and some trainers fail on 1-channel images.
@@ -73,6 +92,8 @@ A crop's caption is built from template parts, previewed in the GUI before expor
 1. **Trigger word**, set per export (`--trigger`, or the Export panel field), e.g. `pulpart`.
    It should be unique and not a real word. It's saved in `export.json`, so re-running an export keeps it.
    Different zips can use different triggers (one per magazine or era, say).
+   A **style phrase** (`--style`, e.g. `pulp magazine`, `Victorian engraving`) is set the same way
+   and saved in `export.json`; captions never hardcode a style.
 2. **Tags**, which we already have, as a comma list.
 3. **Derived bits**:
    - kind (`pen and ink illustration`, `title lettering`, `drop cap`);
@@ -124,11 +145,12 @@ the dataset in place (adds new crops, removes ones that were rejected since).
 
 1. **Core:** `pulpscrape export` CLI with `replicate`, `flat` and `kohya` presets, tag captions, size checks, dedupe and `export.json`.
 2. **GUI:**
-   - Export panel.
+   - Export panel. *(built, with live preview and style/subject focus)*
    - `caption` field and editor in the gallery.
-   - Caption preview.
-   - Export from the current selection.
-3. **More presets:** ai-toolkit, OneTrainer and `hf` (including an optional Hub push), plus per-issue balancing.
+   - Caption preview. *(built)*
+   - Export from the current selection. *(built)*
+3. **More presets:** a HunyuanVideo preset first (`diffusion-pipe` / `musubi-tuner`: flat image + `.txt`,
+   a dataset `.toml`, lower training resolution), then ai-toolkit, OneTrainer and `hf` (including an optional Hub push), plus per-issue balancing.
 4. **Auto-captioning:** an optional extra dependency, plus a review queue for generated captions.
 
 ## Open questions
@@ -136,4 +158,5 @@ the dataset in place (adds new crops, removes ones that were rejected since).
 - ~~Which trainer and base model first?~~ Decided: Flux dev LoRA on Replicate.
 - ~~How to handle large sets?~~ Decided: no automatic cut; warn on reaching and passing the optimal size.
 - ~~One trigger word or several?~~ Decided: set per export / zip.
+- Train a HunyuanVideo LoRA on the stills, or only feed Flux outputs into image-to-video?
 - Should text inside illustrations (speech balloons, signatures) be tagged so it can be avoided at generation time?

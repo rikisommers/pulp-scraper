@@ -72,6 +72,11 @@ def main() -> None:
     xp.add_argument("--preset", choices=["replicate", "flat", "kohya"],
                     help="replicate = flat zip for Replicate's Flux LoRA trainer (default)")
     xp.add_argument("-t", "--trigger", help="trigger word put first in every caption, e.g. pulpart")
+    xp.add_argument("-s", "--style", help="style phrase for captions, e.g. 'pulp magazine' or 'Victorian engraving'")
+    xp.add_argument("--focus", choices=["style", "subject"],
+                    help="style (default): the trigger learns the look, captions describe the content; "
+                         "subject: the trigger learns the --subject tags, captions describe the look (style: tags)")
+    xp.add_argument("--subject", help="subject focus: comma-separated tags the trigger stands for; crops need all of them")
     xp.add_argument("--issues", help="comma-separated globs on the issue name, e.g. 'Astounding*1937*'")
     xp.add_argument("--tags", help="comma-separated tags; a crop needs all of them")
     xp.add_argument("--ids", help="file with one crop id per line (overrides the filters)")
@@ -109,7 +114,8 @@ def main() -> None:
         dest = (Path(a.dest) if a.dest else out / "exports") / xp_mod.slug(a.name)
         csv = lambda v: [x.strip() for x in v.split(",") if x.strip()]
         given = {
-            "preset": a.preset, "trigger": a.trigger, "status": a.status, "covers": a.covers,
+            "preset": a.preset, "trigger": a.trigger, "style": a.style, "focus": a.focus,
+            "subject": [t.lower() for t in csv(a.subject)] if a.subject is not None else None, "status": a.status, "covers": a.covers,
             "captions": a.captions, "min_side": a.min_side, "skip_below": a.skip_below,
             "max_side": a.max_side, "fmt": a.fmt, "dedupe": a.dedupe, "repeats": a.repeats,
             "issues": csv(a.issues) if a.issues is not None else None,
@@ -124,8 +130,11 @@ def main() -> None:
             raise SystemExit(f"Unknown kinds: {', '.join(sorted(bad))}")
         settings = {**xp_mod.load_settings(dest), **{k: v for k, v in given.items() if v is not None}, "name": a.name}
         opt = xp_mod.ExportOptions.from_dict(settings)
-        print(f"Exporting to {dest} (preset {opt.preset}, captions {opt.captions}"
-              f"{', trigger ' + opt.trigger if opt.trigger else ''})")
+        if opt.focus == "subject" and not (opt.subject or opt.ids):
+            raise SystemExit("--focus subject needs --subject TAGS (the tags the trigger stands for)")
+        print(f"Exporting to {dest} ({opt.focus} LoRA, preset {opt.preset}, captions {opt.captions}"
+              f"{', trigger ' + opt.trigger if opt.trigger else ''}"
+              f"{', style ' + repr(opt.style) if opt.style else ''})")
         s = xp_mod.run(out, opt, dest)
         for sk in s["skipped"]:
             print(f"  skipped {sk['id']}: {sk['reason']}")

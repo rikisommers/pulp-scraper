@@ -26,6 +26,8 @@ from .phash import distance, from_hex
 PRESETS = ("replicate", "flat", "kohya")
 CAPTIONS = ("natural", "tags", "none")
 KINDS = ("illustration", "title", "dropcap", "ornament")
+FOCUSES = ("style", "subject")
+STYLE_PREFIX = "style:"  # tags like style:halftone describe the look; every other tag describes content
 SETTINGS_FILE = "export.json"
 
 
@@ -34,6 +36,9 @@ class ExportOptions:
     name: str
     preset: str = "replicate"
     trigger: str = ""
+    style: str = ""  # style phrase for captions, e.g. "pulp magazine" or "Victorian engraving"
+    focus: str = "style"  # style: trigger learns the look; subject: trigger learns the --subject tags
+    subject: list[str] = field(default_factory=list)  # subject focus: tags the trigger stands for
     issues: list[str] = field(default_factory=list)  # globs on the issue name, any may match
     tags: list[str] = field(default_factory=list)  # every tag must be present
     ids: list[str] = field(default_factory=list)  # explicit crops (overrides the filters above)
@@ -81,7 +86,7 @@ def size_verdict(n: int, target: tuple[int, int]) -> tuple[str, str]:
     if n == 0:
         return "error", "No images to export."
     if n < lo:
-        return "warn", f"{n} images: under the {lo}-{hi} sweet spot, the LoRA may not pick up the style. Add {lo - n}+ more."
+        return "warn", f"{n} images: under the {lo}-{hi} sweet spot, the LoRA may not pick it up. Add {lo - n}+ more."
     if n <= hi:
         return "ok", f"{n} images: in the {lo}-{hi} sweet spot."
     return "warn", f"{n} images: past the {lo}-{hi} sweet spot. More images mean longer training, rarely a better style."
@@ -104,6 +109,8 @@ def select(records: list[dict], opt: ExportOptions) -> list[dict]:
         if pats and not any(fnmatch.fnmatch(r.get("pdf", "").lower(), p) for p in pats):
             continue
         if tags and not all(t in r.get("tags", []) for t in tags):
+            continue
+        if opt.focus == "subject" and opt.subject and not all(t in r.get("tags", []) for t in opt.subject):
             continue
         out.append(r)
     return out
@@ -137,25 +144,51 @@ def _join(words: list[str]) -> str:
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
+def split_tags(tags: list[str]) -> tuple[list[str], list[str]]:
+    """(content tags, style words) from a crop's tags; style:halftone -> "halftone"."""
+    content, style = [], []
+    for t in tags:
+        if t.startswith(STYLE_PREFIX):
+            if w := t[len(STYLE_PREFIX):].strip():
+                style.append(w)
+        else:
+            content.append(t)
+    return content, style
+
+
 def caption(r: dict, mono: bool, opt: ExportOptions) -> str:
+    """Caption what the trigger should NOT absorb.
+
+    style focus:   describe the content; leave style tags out so the trigger takes the look.
+    subject focus: describe the look (style tags) and the rest of the scene; leave the
+                   --subject tags out so the trigger takes the subject.
+    """
     kind, label = kind_of(r), r.get("label", "")
     year = year_of(r.get("pdf", ""))
     tone = "black and white" if mono else "color"
     noun = {
-        "title": "pulp magazine title lettering",
+        "title": "title lettering",
         "dropcap": "decorative drop cap letter",
-        "ornament": "pulp magazine spot illustration",
-    }.get(kind, "pulp magazine cover painting" if label == "cover" else "pulp magazine illustration")
-    tags = list(r.get("tags", []))
+        "ornament": "spot illustration",
+    }.get(kind, "cover art" if label == "cover" else "illustration")
+    if opt.style.strip():
+        noun = f"{opt.style.strip()} {noun}"
+    content, look = split_tags(list(r.get("tags", [])))
+    if opt.focus == "subject":
+        content = [t for t in content if t not in opt.subject]
+    else:
+        look = []
     trig = [opt.trigger] if opt.trigger else []
     if opt.captions == "tags":
-        return ", ".join(trig + [tone, noun] + ([year] if year else []) + tags)
+        return ", ".join(trig + look + [tone, noun] + ([year] if year else []) + content)
     if r.get("caption"):  # hand-written caption wins in natural mode
         text = r["caption"].strip()
         return text if not opt.trigger or opt.trigger in text else f"{opt.trigger}, {text}"
     s = f"a {year + ' ' if year else ''}{tone} {noun}"
-    if tags:
-        s += f" featuring {_join(tags)}"
+    if look:
+        s += f" in a {_join(look)} style"
+    if content:
+        s += f" featuring {_join(content)}"
     return ", ".join(trig + [s])
 
 
@@ -176,15 +209,77 @@ def load_settings(dest: Path) -> dict:
     return json.loads(f.read_text())["settings"] if f.exists() else {}
 
 
-def run(out_dir: Path, opt: ExportOptions, dest: Path, log=print) -> dict:
+def _check(opt: ExportOptions) -> None:
     if opt.preset not in PRESETS:
-        raise SystemExit(f"Unknown preset {opt.preset!r}; choose from {', '.join(PRESETS)}")
+        raise ValueError(f"Unknown preset {opt.preset!r}; choose from {', '.join(PRESETS)}")
     if opt.captions not in CAPTIONS:
-        raise SystemExit(f"Unknown caption mode {opt.captions!r}; choose from {', '.join(CAPTIONS)}")
-    records = Manifest(out_dir).records
+        raise ValueError(f"Unknown caption mode {opt.captions!r}; choose from {', '.join(CAPTIONS)}")
+    if opt.focus not in FOCUSES:
+        raise ValueError(f"Unknown focus {opt.focus!r}; choose from {', '.join(FOCUSES)}")
+
+
+def _pick(records: list[dict], opt: ExportOptions) -> tuple[list[dict], list[tuple[dict, dict]]]:
     picked = select(records, opt)
     picked.sort(key=lambda r: (r.get("pdf", ""), r.get("page", 0), r["id"]))
-    picked, dupes = dedupe(picked, opt.dedupe)
+    return dedupe(picked, opt.dedupe)
+
+
+def preview(out_dir: Path, opt: ExportOptions, records: list[dict] | None = None, samples: int = 4) -> dict:
+    """What an export would contain, without writing anything (image headers only, plus a few samples)."""
+    _check(opt)
+    picked, dupes = _pick(records if records is not None else Manifest(out_dir).records, opt)
+    n, too_small, small, missing = 0, 0, 0, 0
+    keep = []
+    for r in picked:
+        try:
+            with Image.open(out_dir / r["file"]) as im:
+                w, h = im.size
+        except OSError:
+            missing += 1
+            continue
+        if opt.skip_below and min(w, h) < opt.skip_below:
+            too_small += 1
+            continue
+        if opt.max_side and max(w, h) > opt.max_side:
+            k = opt.max_side / max(w, h)
+            w, h = round(w * k), round(h * k)
+        if min(w, h) < opt.min_side:
+            small += 1
+        n += 1
+        keep.append(r)
+    step = max(1, len(keep) // samples) if keep else 1
+    shown = []
+    for r in keep[::step][:samples]:
+        with Image.open(out_dir / r["file"]) as im:
+            im.draft("RGB", (128, 128))
+            mono = is_mono(im)
+        shown.append({"id": r["id"], "file": r["file"], "v": r.get("v"),
+                      "caption": caption(r, mono, opt) if opt.captions != "none" else None})
+    level, msg = size_verdict(n, opt.target)
+    return {"count": n, "duplicates": len(dupes), "too_small": too_small, "below_min_side": small,
+            "unreadable": missing, "size_check": {"level": level, "message": msg}, "samples": shown}
+
+
+def list_exports(exports_dir: Path) -> list[dict]:
+    """Earlier exports (folders holding export.json), newest first."""
+    out = []
+    for f in exports_dir.glob(f"*/{SETTINGS_FILE}"):
+        try:
+            d = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        out.append({"name": d["settings"].get("name", f.parent.name), "settings": d["settings"],
+                    "count": d.get("count"), "updated": d.get("updated"), "zip": d.get("zip"),
+                    "dir": str(f.parent)})
+    return sorted(out, key=lambda e: e["updated"] or "", reverse=True)
+
+
+def run(out_dir: Path, opt: ExportOptions, dest: Path, log=print) -> dict:
+    try:
+        _check(opt)
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
+    picked, dupes = _pick(Manifest(out_dir).records, opt)
 
     _prepare(dest)
     data = dest / "dataset"

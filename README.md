@@ -86,7 +86,7 @@ Accepted crops become a training set: each image gets a same-name `.txt` caption
 The default preset makes a zip for Replicate's Flux LoRA trainer (`ostris/flux-dev-lora-trainer`).
 
 ```sh
-uv run pulpscrape export out -n astounding37 -t pulpart --issues 'Astounding*1937*'
+uv run pulpscrape export out -n astounding37 -t pulpart -s 'pulp magazine' --issues 'Astounding*1937*'
 # → out/exports/astounding37/astounding37.zip   (upload as input_images; set the same trigger word)
 ```
 
@@ -95,15 +95,21 @@ uv run pulpscrape export out -n astounding37 -t pulpart --issues 'Astounding*193
   - `--ids FILE` takes an exact list of crop ids.
   - Near-duplicates across issues are dropped (`--dedupe`).
 - **Captions** (`--captions`):
-  - `natural` (default, best for Flux): e.g. `pulpart, a 1937 black and white pulp magazine illustration featuring rocket and astronaut`. It's built from the trigger, year, colour/black-and-white, crop type and your tags.
+  - `natural` (default, best for Flux): e.g. `pulpart, a 1937 black and white pulp magazine illustration featuring rocket and astronaut`. It's built from the trigger, year, colour/black-and-white, the `--style` phrase (here `pulp magazine`; without it, just `illustration`), crop type and your tags. Set `--style` for any source, e.g. `'Victorian engraving'`.
   - `tags`: a comma list.
   - `none`: images only, so Replicate's `autocaption` can write the captions.
+- **Style or subject** (`--focus`): a LoRA learns whatever the captions leave out, so the two need opposite captions.
+  - Tag the look with a `style:` prefix (`style:halftone`, `style:pen and ink`); every other tag describes content.
+  - `style` (default): crops in one look with varied content. Captions list the content tags and leave out `style:` tags, so the trigger takes the look.
+  - `subject`: crops of one subject in varied looks, plus `--subject robot` (the tags the trigger stands for). Captions spell out the `style:` tags and the rest of the scene, and leave out the subject tags.
 - **Sizes:** crops under `--skip-below` (512) on the short side are skipped. Crops under `--min-side` (1024) are kept, with a note. The long side is reduced to `--max-side` (2048).
 - **Set size:** it warns below and above the `--target` sweet spot (10–50 images). Nothing is cut automatically.
 - **Presets:** `replicate` (flat zip), `flat` (folder), `kohya` (`<repeats>_<trigger>/` plus `dataset.toml`).
 - **Re-running:** run the same `-n` again to rebuild that export from current review state. Its settings (trigger, filters) are reused from `export.json`, and any option you pass overrides them.
 
-See `docs/lora-export-plan.md` for the next phases (an Export panel in this page, caption editing).
+The same export runs from the review page: **Export…** in the header. It previews the count, size warnings and sample captions as you change the settings, and can export everything accepted, what's shown, or the current selection. Re-using a name loads that export's settings.
+
+See `docs/lora-export-plan.md` for the next phases (caption editing, more presets).
 
 ## Detectors
 
