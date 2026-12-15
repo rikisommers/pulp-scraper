@@ -63,6 +63,31 @@ def main() -> None:
     pr = sub.add_parser("prune", help="move rejected crops to OUT/_rejected")
     pr.add_argument("out", nargs="?", default="out")
 
+    xp = sub.add_parser("export", help="export reviewed crops as a LoRA training dataset (image + .txt caption)",
+                        description="Re-running with the same --name reuses that export's saved settings; "
+                                    "any option you pass overrides them.")
+    xp.add_argument("out", nargs="?", default="out", help="pulpscrape output folder (default: out)")
+    xp.add_argument("-n", "--name", required=True, help="export name: folder <dest>/<name>, zip <name>.zip")
+    xp.add_argument("--dest", help="where exports go (default: OUT/exports)")
+    xp.add_argument("--preset", choices=["replicate", "flat", "kohya"],
+                    help="replicate = flat zip for Replicate's Flux LoRA trainer (default)")
+    xp.add_argument("-t", "--trigger", help="trigger word put first in every caption, e.g. pulpart")
+    xp.add_argument("--issues", help="comma-separated globs on the issue name, e.g. 'Astounding*1937*'")
+    xp.add_argument("--tags", help="comma-separated tags; a crop needs all of them")
+    xp.add_argument("--ids", help="file with one crop id per line (overrides the filters)")
+    xp.add_argument("--status", choices=["accepted", "pending", "rejected", "any"], help="default: accepted")
+    xp.add_argument("--kinds", help="comma-separated from illustration,title,dropcap,ornament (default: illustration)")
+    xp.add_argument("--no-covers", dest="covers", action="store_false", default=None, help="leave out whole-cover crops")
+    xp.add_argument("--captions", choices=["natural", "tags", "none"],
+                    help="natural sentence (default, best for Flux), comma tags, or none (let the trainer autocaption)")
+    xp.add_argument("--min-side", type=int, help="warn when the short side is below this (default 1024)")
+    xp.add_argument("--skip-below", type=int, help="skip crops whose short side is below this; 0 keeps all (default 512)")
+    xp.add_argument("--max-side", type=int, help="downscale the long side to this; 0 = never (default 2048)")
+    xp.add_argument("--format", dest="fmt", choices=["png", "jpg", "webp"], help="default: png")
+    xp.add_argument("--dedupe", type=int, help="perceptual-hash distance for near-duplicates; -1 off (default 6)")
+    xp.add_argument("--target", help="sweet-spot dataset size, e.g. 10-50 (default)")
+    xp.add_argument("--repeats", type=int, help="kohya repeats per image (default: auto)")
+
     a = ap.parse_args()
     if a.cmd == "extract":
         from .extract import Options, run
@@ -77,6 +102,44 @@ def main() -> None:
         from .review import serve
 
         serve(Path(a.out), a.port, Path(a.sources))
+    elif a.cmd == "export":
+        from . import export as xp_mod
+
+        out = Path(a.out)
+        dest = (Path(a.dest) if a.dest else out / "exports") / xp_mod.slug(a.name)
+        csv = lambda v: [x.strip() for x in v.split(",") if x.strip()]
+        given = {
+            "preset": a.preset, "trigger": a.trigger, "status": a.status, "covers": a.covers,
+            "captions": a.captions, "min_side": a.min_side, "skip_below": a.skip_below,
+            "max_side": a.max_side, "fmt": a.fmt, "dedupe": a.dedupe, "repeats": a.repeats,
+            "issues": csv(a.issues) if a.issues is not None else None,
+            "tags": [t.lower() for t in csv(a.tags)] if a.tags is not None else None,
+            "kinds": csv(a.kinds) if a.kinds is not None else None,
+            "ids": Path(a.ids).read_text().split() if a.ids else None,
+        }
+        if a.target:
+            lo, _, hi = a.target.partition("-")
+            given["target"] = (int(lo), int(hi or lo))
+        if given["kinds"] and (bad := set(given["kinds"]) - set(xp_mod.KINDS)):
+            raise SystemExit(f"Unknown kinds: {', '.join(sorted(bad))}")
+        settings = {**xp_mod.load_settings(dest), **{k: v for k, v in given.items() if v is not None}, "name": a.name}
+        opt = xp_mod.ExportOptions.from_dict(settings)
+        print(f"Exporting to {dest} (preset {opt.preset}, captions {opt.captions}"
+              f"{', trigger ' + opt.trigger if opt.trigger else ''})")
+        s = xp_mod.run(out, opt, dest)
+        for sk in s["skipped"]:
+            print(f"  skipped {sk['id']}: {sk['reason']}")
+        if s["below_min_side"]:
+            print(f"  note: {len(s['below_min_side'])} images are under {opt.min_side}px on the short side "
+                  "(the trainer upscales them; fine for style, softer detail)")
+        mark = {"ok": "✓", "warn": "!", "error": "✗"}[s["size_check"]["level"]]
+        print(f"{mark} {s['size_check']['message']}")
+        if s["items"]:
+            print(f"  sample caption: {s['items'][0]['caption'] or '(none)'}")
+        if s["zip"]:
+            print(f"Upload this zip as input_images: {s['zip']}")
+        elif s["count"]:
+            print(f"Dataset: {dest / 'dataset'}")
     elif a.cmd == "prune":
         from .review import prune
 

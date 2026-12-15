@@ -80,6 +80,31 @@ out/
   and **Remove scrape** (deletes that issue's crops, debug previews and records, tags included;
   the source PDF is untouched). In the Scrape picker, ✓ = scraped, ★ = marked done.
 
+## Export a LoRA dataset
+
+Accepted crops become a training set: each image gets a same-name `.txt` caption.
+The default preset makes a zip for Replicate's Flux LoRA trainer (`ostris/flux-dev-lora-trainer`).
+
+```sh
+uv run pulpscrape export out -n astounding37 -t pulpart --issues 'Astounding*1937*'
+# → out/exports/astounding37/astounding37.zip   (upload as input_images; set the same trigger word)
+```
+
+- **What goes in:** accepted `illustration` crops by default.
+  - `--issues` takes globs on the issue name, `--tags` requires every listed tag, `--status`, `--kinds` and `--no-covers` filter further.
+  - `--ids FILE` takes an exact list of crop ids.
+  - Near-duplicates across issues are dropped (`--dedupe`).
+- **Captions** (`--captions`):
+  - `natural` (default, best for Flux): e.g. `pulpart, a 1937 black and white pulp magazine illustration featuring rocket and astronaut`. It's built from the trigger, year, colour/black-and-white, crop type and your tags.
+  - `tags`: a comma list.
+  - `none`: images only, so Replicate's `autocaption` can write the captions.
+- **Sizes:** crops under `--skip-below` (512) on the short side are skipped. Crops under `--min-side` (1024) are kept, with a note. The long side is reduced to `--max-side` (2048).
+- **Set size:** it warns below and above the `--target` sweet spot (10–50 images). Nothing is cut automatically.
+- **Presets:** `replicate` (flat zip), `flat` (folder), `kohya` (`<repeats>_<trigger>/` plus `dataset.toml`).
+- **Re-running:** run the same `-n` again to rebuild that export from current review state. Its settings (trigger, filters) are reused from `export.json`, and any option you pass overrides them.
+
+See `docs/lora-export-plan.md` for the next phases (an Export panel in this page, caption editing).
+
 ## Detectors
 
 - `cv`: no ML. Glyph-sized connected components are treated as text; large ink blobs and
