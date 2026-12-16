@@ -63,6 +63,16 @@ change the folder layout and the small config file written next to it.
 - **Balance between sets** (kohya preset): pick per-issue repeats so a 60-crop issue doesn't drown
   out a 10-crop one. The option is "equal weight per issue" or "equal weight per image".
 
+## Collections
+
+A collection is a `set:<name>` tag. Issues mix many kinds of art, so sets are built across issues by
+filtering or searching, selecting, and tagging the selection. A crop can be in several collections, and nothing is copied.
+Collection tags are never captioned. Exporting a collection saves the tag (not a fixed id list), with status
+`unrejected` and every kind, so re-running the export picks up what was added since.
+
+One collection makes one zip and one LoRA. To combine a style with a subject, train two LoRAs and stack them
+at generation (Replicate's trained Flux models take an `extra_lora` input), rather than mixing both into one set.
+
 ## Style vs subject LoRAs
 
 A LoRA learns what the captions leave out, so the two kinds need opposite captions. Tags are split by prefix:
@@ -149,6 +159,7 @@ the dataset in place (adds new crops, removes ones that were rejected since).
    - `caption` field and editor in the gallery.
    - Caption preview. *(built)*
    - Export from the current selection. *(built)*
+   - Collections: `set:` tags, Tag/Untag on the selection, export by collection. *(built)*
 3. **More presets:** a HunyuanVideo preset first (`diffusion-pipe` / `musubi-tuner`: flat image + `.txt`,
    a dataset `.toml`, lower training resolution), then ai-toolkit, OneTrainer and `hf` (including an optional Hub push), plus per-issue balancing.
 4. **Auto-captioning:** an optional extra dependency, plus a review queue for generated captions.

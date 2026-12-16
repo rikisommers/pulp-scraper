@@ -28,6 +28,7 @@ CAPTIONS = ("natural", "tags", "none")
 KINDS = ("illustration", "title", "dropcap", "ornament")
 FOCUSES = ("style", "subject")
 STYLE_PREFIX = "style:"  # tags like style:halftone describe the look; every other tag describes content
+SET_PREFIX = "set:"  # collection tags (set:robots) group crops across issues; never captioned
 SETTINGS_FILE = "export.json"
 
 
@@ -42,7 +43,7 @@ class ExportOptions:
     issues: list[str] = field(default_factory=list)  # globs on the issue name, any may match
     tags: list[str] = field(default_factory=list)  # every tag must be present
     ids: list[str] = field(default_factory=list)  # explicit crops (overrides the filters above)
-    status: str = "accepted"  # accepted | pending | rejected | any
+    status: str = "accepted"  # accepted | pending | rejected | unrejected | any
     kinds: list[str] = field(default_factory=lambda: ["illustration"])
     covers: bool = True
     captions: str = "natural"
@@ -100,7 +101,11 @@ def select(records: list[dict], opt: ExportOptions) -> list[dict]:
     tags = [t.lower() for t in opt.tags]
     out = []
     for r in records:
-        if opt.status != "any" and r.get("status") != opt.status:
+        st = r.get("status")
+        if opt.status == "unrejected":
+            if st == "rejected":
+                continue
+        elif opt.status != "any" and st != opt.status:
             continue
         if kind_of(r) not in opt.kinds:
             continue
@@ -145,9 +150,11 @@ def _join(words: list[str]) -> str:
 
 
 def split_tags(tags: list[str]) -> tuple[list[str], list[str]]:
-    """(content tags, style words) from a crop's tags; style:halftone -> "halftone"."""
+    """(content tags, style words) from a crop's tags; style:halftone -> "halftone", set: tags dropped."""
     content, style = [], []
     for t in tags:
+        if t.startswith(SET_PREFIX):
+            continue
         if t.startswith(STYLE_PREFIX):
             if w := t[len(STYLE_PREFIX):].strip():
                 style.append(w)

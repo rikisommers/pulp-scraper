@@ -80,7 +80,8 @@ def main() -> None:
     xp.add_argument("--issues", help="comma-separated globs on the issue name, e.g. 'Astounding*1937*'")
     xp.add_argument("--tags", help="comma-separated tags; a crop needs all of them")
     xp.add_argument("--ids", help="file with one crop id per line (overrides the filters)")
-    xp.add_argument("--status", choices=["accepted", "pending", "rejected", "any"], help="default: accepted")
+    xp.add_argument("--status", choices=["accepted", "pending", "rejected", "unrejected", "any"],
+                    help="default: accepted; unrejected = accepted or pending")
     xp.add_argument("--kinds", help="comma-separated from illustration,title,dropcap,ornament (default: illustration)")
     xp.add_argument("--no-covers", dest="covers", action="store_false", default=None, help="leave out whole-cover crops")
     xp.add_argument("--captions", choices=["natural", "tags", "none"],

@@ -98,6 +98,10 @@ uv run pulpscrape export out -n astounding37 -t pulpart -s 'pulp magazine' --iss
   - `natural` (default, best for Flux): e.g. `pulpart, a 1937 black and white pulp magazine illustration featuring rocket and astronaut`. It's built from the trigger, year, colour/black-and-white, the `--style` phrase (here `pulp magazine`; without it, just `illustration`), crop type and your tags. Set `--style` for any source, e.g. `'Victorian engraving'`.
   - `tags`: a comma list.
   - `none`: images only, so Replicate's `autocaption` can write the captions.
+- **Collections:** a tag starting with `set:` (`set:robots`) groups crops across issues; it's never written into captions.
+  - In the review page, select crops (Shift-click for ranges), type `set:robots` in the selection bar and press **Tag**. **Untag** or the × on a chip takes crops out.
+  - Collection chips come first in the tag bar; click one to see that collection.
+  - Export one with `--tags set:robots --status unrejected` (accepted or pending), or pick it under **Crops** in the Export panel. The export keeps the tag, so a re-run picks up crops added since.
 - **Style or subject** (`--focus`): a LoRA learns whatever the captions leave out, so the two need opposite captions.
   - Tag the look with a `style:` prefix (`style:halftone`, `style:pen and ink`); every other tag describes content.
   - `style` (default): crops in one look with varied content. Captions list the content tags and leave out `style:` tags, so the trigger takes the look.

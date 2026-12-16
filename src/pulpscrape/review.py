@@ -77,6 +77,9 @@ PAGE = """<!DOCTYPE html>
  #xlog{background:#0e0e11;color:#aab;font:12px ui-monospace,monospace;padding:8px;border-radius:6px;max-height:140px;overflow:auto;white-space:pre-wrap;margin:0}
  #xlog:empty{display:none}
  .chip.style{background:#4a3a24;color:#f3d9a8}
+ .chip.set{background:#1f4038;color:#a8f0d6}
+ #tagbar .sep{width:1px;align-self:stretch;background:#333;margin:0 4px}
+ #selbar input{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px;width:150px}
  header{flex-wrap:wrap}
  input.t{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px}
  #tagbar{padding:8px 16px;border-bottom:1px solid #333;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -194,6 +197,7 @@ PAGE = """<!DOCTYPE html>
  <div class="row">
   <label>Crops <select id="xscope">
    <option value="all">All accepted art</option><option value="shown">Shown now</option><option value="selected">Selected</option>
+   <optgroup label="Collections" id="xsets"></optgroup>
   </select></label>
   <label>Format <select id="xpreset">
    <option value="replicate">Replicate Flux (zip)</option><option value="flat">Plain folder</option><option value="kohya">kohya_ss</option>
@@ -220,6 +224,8 @@ PAGE = """<!DOCTYPE html>
 <div id="selbar">
  <span class="n"></span>
  <button id="selAccept">Accept</button><button id="selReject">Reject</button>
+ <input id="selTags" placeholder="tags, e.g. set:robots" title="Comma separated. set:name puts crops in a collection, style:word describes the look">
+ <button id="selTag" title="Add these tags to the selected crops (Enter)">Tag</button><button id="selUntag" title="Remove these tags from the selected crops">Untag</button>
  <button id="selAll" title="Select every crop shown">Select all shown</button>
  <button id="selClear" title="Clear selection (Esc)">Clear</button>
  <button id="selDelete" class="danger" title="Delete the selected images from the output folder (Del)">Delete</button>
@@ -269,7 +275,7 @@ function card(r, inLb){
   const c = document.createElement("div"); c.className = "card " + r.status;
   c.innerHTML = `${inLb ? "" : `<input type="checkbox" class="pick" title="Select (Shift-click: select a range)"${picks.has(r.id) ? " checked" : ""}>`}<button class="del" title="Delete this image from the output folder (Shift-click: no confirm)">🗑</button><img loading="lazy"${inLb ? "" : ` class="zoom" title="Open in gallery"`} src="${inLb ? imgUrl(r) : thumbUrl(r)}" ${inLb ? "" : `onerror="this.onerror=null;this.src='${imgUrl(r)}'"`}>
     <div class="m" title="Click: pending -> rejected -> accepted"><span>p${r.page} · ${esc(r.label)}</span><span>${esc(r.detector)} ${r.score}</span></div>
-    <div class="tags">${(r.tags||[]).map(t => `<span class="chip${t.startsWith("style:") ? " style" : ""}" data-t="${esc(t)}">${esc(t)}<span class="x" title="Remove tag">×</span></span>`).join("")}
+    <div class="tags">${(r.tags||[]).map(t => `<span class="chip${chipKind(t)}" data-t="${esc(t)}">${esc(t)}<span class="x" title="Remove tag">×</span></span>`).join("")}
       <input placeholder="+ tag" title="Enter to add; commas for several"></div>`;
   c.querySelector(".del").onclick = e => { e.stopPropagation(); deleteImages([r], e.shiftKey); };
   if (!inLb) c.querySelector("img").onclick = () => openLightbox(r);
@@ -297,10 +303,15 @@ function renderTagbar(){
   for (const r of recs) for (const t of r.tags || []) counts[t] = (counts[t] || 0) + 1;
   const active = query.split(",").map(t => t.trim());
   const bar = document.getElementById("tagbar");
-  bar.innerHTML = Object.entries(counts).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))
-    .map(([t, n]) => `<span class="chip${active.includes(t) ? " on" : ""}${t.startsWith("style:") ? " style" : ""}" data-t="${esc(t)}">${esc(t)} <span class="n">${n}</span></span>`).join("");
+  // collections first, then the rest by count
+  const chip = ([t, n]) => `<span class="chip${active.includes(t) ? " on" : ""}${chipKind(t)}" data-t="${esc(t)}">${esc(t)} <span class="n">${n}</span></span>`;
+  const all = Object.entries(counts).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]));
+  const sets = all.filter(([t]) => t.startsWith("set:")), rest = all.filter(([t]) => !t.startsWith("set:"));
+  bar.innerHTML = sets.map(chip).join("") + (sets.length && rest.length ? `<span class="sep"></span>` : "") + rest.map(chip).join("");
   for (const ch of bar.querySelectorAll(".chip")) ch.onclick = () => toggleQueryTag(ch.dataset.t);
+  if (typeof xCollections === "function") xCollections();
 }
+function chipKind(t){ return t.startsWith("set:") ? " set" : t.startsWith("style:") ? " style" : ""; }
 function updateCount(){
   const n = s => recs.filter(r=>r.status===s).length;
   document.getElementById("count").textContent = `${recs.filter(shown).length} shown · ${recs.length} crops · ${n("accepted")} accepted · ${n("rejected")} rejected · ${n("pending")} pending`;
@@ -400,6 +411,14 @@ document.getElementById("selReject").onclick = () => { const rs = pickedRecs(); 
 document.getElementById("selAll").onclick = () => { for (const r of recs.filter(shown)) picks.add(r.id); syncPicks(); };
 document.getElementById("selClear").onclick = () => { picks.clear(); syncPicks(); };
 document.getElementById("selDelete").onclick = deletePicked;
+async function tagPicked(add){
+  const inp = document.getElementById("selTags"), tags = normTags(inp.value), rs = pickedRecs();
+  if (!tags.length || !rs.length) return inp.focus();
+  await setTags(rs, add ? tags : [], add ? [] : tags);
+}
+document.getElementById("selTag").onclick = () => tagPicked(true);
+document.getElementById("selUntag").onclick = () => tagPicked(false);
+document.getElementById("selTags").onkeydown = e => { if (e.key === "Enter") tagPicked(true); };
 document.addEventListener("keydown", e => {
   if (lb.open || !picks.size || e.target.matches?.("input, textarea, select")) return;
   if (e.key === "Escape") { picks.clear(); syncPicks(); }
@@ -684,10 +703,11 @@ const xFields = ["xname", "xfocus", "xtrig", "xsubj", "xstyle", "xscope", "xpres
 let xTimer = null, xExports = [];
 const xOpen = () => $("export").classList.contains("open");
 function xBody(){
-  const scope = $("xscope").value;
+  const v = $("xscope").value || "all", collection = v.startsWith("set:") ? v : "";
+  const scope = collection ? "collection" : v;
   const ids = scope === "selected" ? [...picks] : scope === "shown" ? recs.filter(shown).map(r => r.id) : [];
   return {name: $("xname").value.trim() || "preview", trigger: $("xtrig").value.trim(), focus: $("xfocus").value,
-    subject: normTags($("xsubj").value), style: $("xstyle").value.trim(), scope, ids,
+    subject: normTags($("xsubj").value), style: $("xstyle").value.trim(), scope, ids, collection,
     preset: $("xpreset").value, captions: $("xcap").value, min_side: +$("xmin").value};
 }
 function xHint(){
@@ -701,7 +721,7 @@ function xSchedule(){  // may run during the first render, before the consts bel
   if (document.getElementById("export").classList.contains("open")) { clearTimeout(xTimer); xTimer = setTimeout(xPreview, 250); } }
 async function xPreview(){
   const body = xBody();
-  if (body.scope !== "all" && !body.ids.length) {
+  if ((body.scope === "selected" || body.scope === "shown") && !body.ids.length) {
     $("xsum").innerHTML = `<span class="error">Nothing ${body.scope === "selected" ? "selected" : "shown"}.</span>`;
     $("xsamples").innerHTML = ""; return;
   }
@@ -718,6 +738,16 @@ async function xPreview(){
   $("xsamples").innerHTML = d.samples.map(x =>
     `<div><img loading="lazy" src="/thumb/${encodeURI(x.file)}${x.v ? "?v=" + x.v : ""}"><p>${x.caption === null ? "<i>no caption</i>" : esc(x.caption)}</p></div>`).join("");
 }
+// every set: tag becomes a scope; the export keeps the tag, so a re-run picks up crops added since
+function xCollections(){
+  const g = document.getElementById("xsets"), sel = document.getElementById("xscope");
+  if (!g) return;
+  const counts = {};
+  for (const r of recs) for (const t of r.tags || []) if (t.startsWith("set:")) counts[t] = (counts[t] || 0) + 1;
+  const want = sel.value || store.get("export", {}).xscope;
+  g.innerHTML = Object.keys(counts).sort().map(t => `<option value="${esc(t)}">${esc(t.slice(4))} (${counts[t]})</option>`).join("");
+  sel.value = [...sel.options].some(o => o.value === want) ? want : "all";
+}
 async function xLoadExports(){
   xExports = await (await fetch("/api/exports")).json();
   $("xnames").innerHTML = xExports.map(e => `<option value="${esc(e.name)}">${e.count} images · ${esc((e.updated || "").slice(0, 10))}</option>`).join("");
@@ -726,6 +756,8 @@ function xApply(st){
   $("xtrig").value = st.trigger || ""; $("xstyle").value = st.style || ""; $("xfocus").value = st.focus || "style";
   $("xsubj").value = (st.subject || []).join(", "); $("xpreset").value = st.preset || "replicate";
   $("xcap").value = st.captions || "natural"; $("xmin").value = String(st.min_side || 1024);
+  const set = (st.tags || []).find(t => t.startsWith("set:"));
+  if (set && [...$("xscope").options].some(o => o.value === set)) $("xscope").value = set;
 }
 $("exportToggle").onclick = () => {
   $("export").classList.toggle("open");
@@ -733,16 +765,18 @@ $("exportToggle").onclick = () => {
 };
 for (const id of xFields) $(id).addEventListener(id === "xname" ? "change" : "input", () => {
   if (id === "xname") { const e = xExports.find(e => e.name === $("xname").value.trim()); if (e) xApply(e.settings); }
+  if (id === "xscope" && $("xscope").value.startsWith("set:") && !$("xname").value.trim()) $("xname").value = $("xscope").value.slice(4);
   store.set("export", Object.fromEntries(xFields.map(f => [f, $(f).value])));
   xHint(); xSchedule();
 });
 for (const id of ["xfocus", "xscope", "xpreset", "xcap", "xmin"]) $(id).addEventListener("change", () => $(id).dispatchEvent(new Event("input")));
 for (const [f, v] of Object.entries(store.get("export", {}))) if ($(f) && v !== undefined) $(f).value = v;
+xCollections();
 $("xrun").onclick = async () => {
   const body = xBody();
   if (!$("xname").value.trim()) return alert("Give the export a name first.");
   if (!body.trigger && !confirm("No trigger word: the LoRA will apply without one. Export anyway?")) return;
-  if (body.focus === "subject" && !body.subject.length && body.scope === "all")
+  if (body.focus === "subject" && !body.subject.length && (body.scope === "all" || body.scope === "collection"))
     return alert("Subject focus needs subject tags: the tags the trigger stands for.");
   const d = await post("/api/export", body);
   if (!d) return;
@@ -986,19 +1020,27 @@ def remove_source(out_dir: Path, source: str) -> int:
 
 def export_options(body: dict):
     """ExportOptions from the Export panel; scope "all" uses the default filters, otherwise explicit ids."""
-    from .export import ExportOptions
+    from .export import KINDS, ExportOptions
 
     name = str(body.get("name") or "").strip()
     if not name:
         raise ValueError("Give the export a name")
-    ids = [str(i) for i in body.get("ids") or []]
-    if body.get("scope") in ("selected", "shown") and not ids:
+    scope = body.get("scope")
+    ids = [str(i) for i in body.get("ids") or []] if scope in ("selected", "shown") else []
+    if scope in ("selected", "shown") and not ids:
         raise ValueError("Nothing in scope: select or show some crops first")
+    extra = {}
+    if scope == "collection":
+        tag = " ".join(str(body.get("collection") or "").lower().split())
+        if not tag.startswith("set:") or len(tag) < 5:
+            raise ValueError("Pick a collection (a set: tag)")
+        # everything put in the collection except rejected crops, whatever its kind
+        extra = {"tags": [tag], "status": "unrejected", "kinds": list(KINDS)}
     return ExportOptions(
         name=name, preset=str(body.get("preset") or "replicate"), trigger=str(body.get("trigger") or "").strip(),
         style=str(body.get("style") or "").strip(), focus=str(body.get("focus") or "style"),
         subject=norm_tags(body.get("subject") or []), captions=str(body.get("captions") or "natural"),
-        min_side=int(body.get("min_side") or 1024), ids=ids,
+        min_side=int(body.get("min_side") or 1024), ids=ids, **extra,
     )
 
 
@@ -1223,7 +1265,7 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                 args = ["export", str(out_dir), "-n", opt.name, "--preset", opt.preset, "-t", opt.trigger,
                         "-s", opt.style, "--focus", opt.focus, "--subject", ",".join(opt.subject),
                         "--captions", opt.captions, "--min-side", str(opt.min_side), "--ids", str(ids_file),
-                        "--issues", "", "--tags", "", "--status", opt.status, "--kinds", ",".join(opt.kinds)]
+                        "--issues", "", "--tags", ",".join(opt.tags), "--status", opt.status, "--kinds", ",".join(opt.kinds)]
                 if not job.add(f"Export {opt.name}", f"export:{key}", args):
                     return self._text(f"Export {opt.name} is already queued", 409)
                 return self._json({"queued": 1})
