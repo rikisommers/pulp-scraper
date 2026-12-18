@@ -73,10 +73,19 @@ Collection tags are never captioned. Exporting a collection saves the tag (not a
 One collection makes one zip and one LoRA. To combine a style with a subject, train two LoRAs and stack them
 at generation (Replicate's trained Flux models take an `extra_lora` input), rather than mixing both into one set.
 
+## Saved filters
+
+A saved filter is a named rule set (`OUT/filters.json`): *field* is / is not *value*, matching all or any rules.
+Fields: type, style, subject, collection, tag, magazine, decade, status, issue. It's the dynamic counterpart of a
+`set:` collection. Exports store the filter's name and re-read it each run. The rules are evaluated in
+`filters.py` and, for the page, in JavaScript in `review.py`; keep the two in step.
+
 ## Style vs subject LoRAs
 
-A LoRA learns what the captions leave out, so the two kinds need opposite captions. Tags are split by prefix:
-`style:<word>` describes the look (`style:halftone`, `style:woodcut`); every other tag describes content.
+A LoRA learns what the captions leave out, so the two kinds need opposite captions. Each crop has one broad
+**type** (image, text, text + image, logo, drop cap, ornament; the detector's guess unless set by hand) and any number of tags:
+`style:<word>` describes the look (`style:lineart`, `style:crosshatch`); `subject:<word>` or an unprefixed tag describes
+what's shown (`subject:robot`, `subject:face`); `set:<name>` is a collection and is never captioned.
 
 | Focus | Pick crops | Trigger stands for | Captions include | Captions leave out |
 |---|---|---|---|---|
@@ -160,6 +169,8 @@ the dataset in place (adds new crops, removes ones that were rejected since).
    - Caption preview. *(built)*
    - Export from the current selection. *(built)*
    - Collections: `set:` tags, Tag/Untag on the selection, export by collection. *(built)*
+   - Crop type you can set by hand, `subject:` tags, magazine/decade filters, `!tag` exclusion. *(built)*
+   - Filter builder with saved filters, exportable. *(built)*
 3. **More presets:** a HunyuanVideo preset first (`diffusion-pipe` / `musubi-tuner`: flat image + `.txt`,
    a dataset `.toml`, lower training resolution), then ai-toolkit, OneTrainer and `hf` (including an optional Hub push), plus per-issue balancing.
 4. **Auto-captioning:** an optional extra dependency, plus a review queue for generated captions.

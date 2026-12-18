@@ -80,6 +80,26 @@ out/
   and **Remove scrape** (deletes that issue's crops, debug previews and records, tags included;
   the source PDF is untouched). In the Scrape picker, ✓ = scraped, ★ = marked done.
 
+## Organising crops
+
+- **Type** (one per crop): image, text, text + image, logo, drop cap, ornament. The detector guesses it; fix it by selecting crops and choosing from **Set type…** in the selection bar (✎ on a card means it was set by hand). The type buttons in the header filter by it.
+- **Tags** (as many as you like), by prefix:
+  - `style:lineart`, `style:crosshatch`: the look.
+  - `subject:robot`, `subject:face`: what's shown. Plain tags without a prefix count as subjects too.
+  - `set:robots`: a collection.
+  - The tag bar groups them in that order: collections, styles, subjects, then the rest.
+- **Filtering:**
+  - Click a tag chip to show only crops with it; **Shift-click** to hide crops with it.
+  - In the search box, `!tag` excludes. Terms are comma separated and all must match, e.g. `subject:robot, !style:halftone`.
+  - **Magazine** and **decade** pickers read the issue name (`AN_1960_06.pdf` → AN, 1960s). To show a code under a proper name, or to merge spellings, add `OUT/magazines.json`:
+    `{"AN": "Analog", "Astounding Science Fiction": "Astounding"}`
+- **Filter builder** (**Filters…** in the header): rules of the form *field* is / is not *value*, matching **all** or **any** of them.
+  - Fields: type, style, subject, collection, any tag, magazine, decade, status, and issue name (contains).
+  - Example: Style is crosshatch · Subject is robot · Decade is not 1970s.
+  - **Save filter** stores the rules under a name in `OUT/filters.json`. Saved filters are listed in the header and act as self-updating collections: as you tag more crops, more match.
+  - The builder combines with the quick filters (status, type buttons, magazine, decade, search).
+  - Export a saved filter from **Export… → Crops → Saved filters**, or `pulpscrape export out -n NAME --filter "crosshatch robots"`. Each run re-reads the filter, and rejected crops stay out unless the filter has a status rule.
+
 ## Export a LoRA dataset
 
 Accepted crops become a training set: each image gets a same-name `.txt` caption.
@@ -103,7 +123,7 @@ uv run pulpscrape export out -n astounding37 -t pulpart -s 'pulp magazine' --iss
   - Collection chips come first in the tag bar; click one to see that collection.
   - Export one with `--tags set:robots --status unrejected` (accepted or pending), or pick it under **Crops** in the Export panel. The export keeps the tag, so a re-run picks up crops added since.
 - **Style or subject** (`--focus`): a LoRA learns whatever the captions leave out, so the two need opposite captions.
-  - Tag the look with a `style:` prefix (`style:halftone`, `style:pen and ink`); every other tag describes content.
+  - Tag the look with `style:` (`style:halftone`) and what's shown with `subject:` or no prefix (`subject:robot`). Captions write `subject:robot` as just "robot".
   - `style` (default): crops in one look with varied content. Captions list the content tags and leave out `style:` tags, so the trigger takes the look.
   - `subject`: crops of one subject in varied looks, plus `--subject robot` (the tags the trigger stands for). Captions spell out the `style:` tags and the rest of the scene, and leave out the subject tags.
 - **Sizes:** crops under `--skip-below` (512) on the short side are skipped. Crops under `--min-side` (1024) are kept, with a note. The long side is reduced to `--max-side` (2048).

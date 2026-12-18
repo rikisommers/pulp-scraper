@@ -20,14 +20,17 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from . import filters
 from .manifest import Manifest
 from .phash import distance, from_hex
 
 PRESETS = ("replicate", "flat", "kohya")
 CAPTIONS = ("natural", "tags", "none")
-KINDS = ("illustration", "title", "dropcap", "ornament")
+# broad type, one per crop: the detector's guess, or the "type" you set in the review page
+KINDS = ("illustration", "title", "mixed", "logo", "dropcap", "ornament")
 FOCUSES = ("style", "subject")
 STYLE_PREFIX = "style:"  # tags like style:halftone describe the look; every other tag describes content
+SUBJECT_PREFIX = "subject:"  # subject:robot reads as "robot"; unprefixed tags are content too
 SET_PREFIX = "set:"  # collection tags (set:robots) group crops across issues; never captioned
 SETTINGS_FILE = "export.json"
 
@@ -40,6 +43,7 @@ class ExportOptions:
     style: str = ""  # style phrase for captions, e.g. "pulp magazine" or "Victorian engraving"
     focus: str = "style"  # style: trigger learns the look; subject: trigger learns the --subject tags
     subject: list[str] = field(default_factory=list)  # subject focus: tags the trigger stands for
+    filter: str = ""  # name of a saved filter (OUT/filters.json); re-read on every run
     issues: list[str] = field(default_factory=list)  # globs on the issue name, any may match
     tags: list[str] = field(default_factory=list)  # every tag must be present
     ids: list[str] = field(default_factory=list)  # explicit crops (overrides the filters above)
@@ -68,7 +72,9 @@ def slug(s: str) -> str:
 
 
 def kind_of(r: dict) -> str:
-    # mirrors the review page: older manifests stored drop caps as kind "ornament"
+    # mirrors the review page: a type set by hand wins; older manifests stored drop caps as kind "ornament"
+    if r.get("type") in KINDS:
+        return r["type"]
     if r.get("label") == "dropcap":
         return "dropcap"
     if r.get("label") == "title":
@@ -93,7 +99,7 @@ def size_verdict(n: int, target: tuple[int, int]) -> tuple[str, str]:
     return "warn", f"{n} images: past the {lo}-{hi} sweet spot. More images mean longer training, rarely a better style."
 
 
-def select(records: list[dict], opt: ExportOptions) -> list[dict]:
+def select(records: list[dict], opt: ExportOptions, flt: dict | None = None, aliases: dict | None = None) -> list[dict]:
     if opt.ids:
         want = set(opt.ids)
         return [r for r in records if r["id"] in want]
@@ -115,7 +121,9 @@ def select(records: list[dict], opt: ExportOptions) -> list[dict]:
             continue
         if tags and not all(t in r.get("tags", []) for t in tags):
             continue
-        if opt.focus == "subject" and opt.subject and not all(t in r.get("tags", []) for t in opt.subject):
+        if flt and not filters.matches(r, flt, aliases):
+            continue
+        if opt.focus == "subject" and opt.subject and not all(has_subject(r, subject_word(t)) for t in opt.subject):
             continue
         out.append(r)
     return out
@@ -150,7 +158,8 @@ def _join(words: list[str]) -> str:
 
 
 def split_tags(tags: list[str]) -> tuple[list[str], list[str]]:
-    """(content tags, style words) from a crop's tags; style:halftone -> "halftone", set: tags dropped."""
+    """(content words, style words) from a crop's tags: style:halftone -> "halftone",
+    subject:robot -> "robot", set: tags dropped."""
     content, style = [], []
     for t in tags:
         if t.startswith(SET_PREFIX):
@@ -158,9 +167,20 @@ def split_tags(tags: list[str]) -> tuple[list[str], list[str]]:
         if t.startswith(STYLE_PREFIX):
             if w := t[len(STYLE_PREFIX):].strip():
                 style.append(w)
-        else:
-            content.append(t)
+        elif w := subject_word(t):
+            if w not in content:
+                content.append(w)
     return content, style
+
+
+def subject_word(t: str) -> str:
+    return t[len(SUBJECT_PREFIX):].strip() if t.startswith(SUBJECT_PREFIX) else t.strip()
+
+
+def has_subject(r: dict, word: str) -> bool:
+    """robot matches a crop tagged subject:robot or plain robot."""
+    tags = r.get("tags", [])
+    return word in tags or SUBJECT_PREFIX + word in tags
 
 
 def caption(r: dict, mono: bool, opt: ExportOptions) -> str:
@@ -175,6 +195,8 @@ def caption(r: dict, mono: bool, opt: ExportOptions) -> str:
     tone = "black and white" if mono else "color"
     noun = {
         "title": "title lettering",
+        "mixed": "illustration with lettering",
+        "logo": "logo",
         "dropcap": "decorative drop cap letter",
         "ornament": "spot illustration",
     }.get(kind, "cover art" if label == "cover" else "illustration")
@@ -182,7 +204,8 @@ def caption(r: dict, mono: bool, opt: ExportOptions) -> str:
         noun = f"{opt.style.strip()} {noun}"
     content, look = split_tags(list(r.get("tags", [])))
     if opt.focus == "subject":
-        content = [t for t in content if t not in opt.subject]
+        drop = {subject_word(t) for t in opt.subject}
+        content = [t for t in content if t not in drop]
     else:
         look = []
     trig = [opt.trigger] if opt.trigger else []
@@ -225,8 +248,9 @@ def _check(opt: ExportOptions) -> None:
         raise ValueError(f"Unknown focus {opt.focus!r}; choose from {', '.join(FOCUSES)}")
 
 
-def _pick(records: list[dict], opt: ExportOptions) -> tuple[list[dict], list[tuple[dict, dict]]]:
-    picked = select(records, opt)
+def _pick(records: list[dict], opt: ExportOptions, out_dir: Path) -> tuple[list[dict], list[tuple[dict, dict]]]:
+    flt = filters.get_filter(out_dir, opt.filter) if opt.filter else None
+    picked = select(records, opt, flt, filters.load_aliases(out_dir))
     picked.sort(key=lambda r: (r.get("pdf", ""), r.get("page", 0), r["id"]))
     return dedupe(picked, opt.dedupe)
 
@@ -234,7 +258,7 @@ def _pick(records: list[dict], opt: ExportOptions) -> tuple[list[dict], list[tup
 def preview(out_dir: Path, opt: ExportOptions, records: list[dict] | None = None, samples: int = 4) -> dict:
     """What an export would contain, without writing anything (image headers only, plus a few samples)."""
     _check(opt)
-    picked, dupes = _pick(records if records is not None else Manifest(out_dir).records, opt)
+    picked, dupes = _pick(records if records is not None else Manifest(out_dir).records, opt, out_dir)
     n, too_small, small, missing = 0, 0, 0, 0
     keep = []
     for r in picked:
@@ -286,9 +310,16 @@ def run(out_dir: Path, opt: ExportOptions, dest: Path, log=print) -> dict:
         _check(opt)
     except ValueError as e:
         raise SystemExit(str(e)) from None
-    picked, dupes = _pick(Manifest(out_dir).records, opt)
+    try:
+        picked, dupes = _pick(Manifest(out_dir).records, opt, out_dir)
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
 
     _prepare(dest)
+    # mark the folder as ours straight away, so an interrupted first run can be re-run under the same name
+    marker = dest / SETTINGS_FILE
+    if not marker.exists():
+        marker.write_text(json.dumps({"settings": asdict(opt), "count": 0, "incomplete": True}, indent=2))
     data = dest / "dataset"
     if opt.preset == "kohya":
         n_guess = max(1, len(picked))

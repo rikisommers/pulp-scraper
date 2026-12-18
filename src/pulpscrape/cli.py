@@ -77,12 +77,13 @@ def main() -> None:
                     help="style (default): the trigger learns the look, captions describe the content; "
                          "subject: the trigger learns the --subject tags, captions describe the look (style: tags)")
     xp.add_argument("--subject", help="subject focus: comma-separated tags the trigger stands for; crops need all of them")
+    xp.add_argument("--filter", help="name of a saved filter from the review page (OUT/filters.json)")
     xp.add_argument("--issues", help="comma-separated globs on the issue name, e.g. 'Astounding*1937*'")
     xp.add_argument("--tags", help="comma-separated tags; a crop needs all of them")
     xp.add_argument("--ids", help="file with one crop id per line (overrides the filters)")
     xp.add_argument("--status", choices=["accepted", "pending", "rejected", "unrejected", "any"],
                     help="default: accepted; unrejected = accepted or pending")
-    xp.add_argument("--kinds", help="comma-separated from illustration,title,dropcap,ornament (default: illustration)")
+    xp.add_argument("--kinds", help="comma-separated from illustration,title,mixed,logo,dropcap,ornament (default: illustration)")
     xp.add_argument("--no-covers", dest="covers", action="store_false", default=None, help="leave out whole-cover crops")
     xp.add_argument("--captions", choices=["natural", "tags", "none"],
                     help="natural sentence (default, best for Flux), comma tags, or none (let the trainer autocaption)")
@@ -115,7 +116,7 @@ def main() -> None:
         dest = (Path(a.dest) if a.dest else out / "exports") / xp_mod.slug(a.name)
         csv = lambda v: [x.strip() for x in v.split(",") if x.strip()]
         given = {
-            "preset": a.preset, "trigger": a.trigger, "style": a.style, "focus": a.focus,
+            "preset": a.preset, "trigger": a.trigger, "style": a.style, "focus": a.focus, "filter": a.filter,
             "subject": [t.lower() for t in csv(a.subject)] if a.subject is not None else None, "status": a.status, "covers": a.covers,
             "captions": a.captions, "min_side": a.min_side, "skip_below": a.skip_below,
             "max_side": a.max_side, "fmt": a.fmt, "dedupe": a.dedupe, "repeats": a.repeats,

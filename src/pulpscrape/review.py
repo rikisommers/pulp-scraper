@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlparse
 
 from PIL import Image
 
+from .filters import load_aliases, load_filters, save_filter
 from .manifest import Manifest
 from .pages import is_image_dir, is_image_zip, parse_page_spec
 from .phash import phash, to_hex
@@ -62,6 +63,15 @@ PAGE = """<!DOCTYPE html>
  #log{background:#0e0e11;color:#aab;font:12px ui-monospace,monospace;padding:8px;border-radius:6px;max-height:180px;overflow:auto;white-space:pre-wrap;margin:0}
  #log:empty{display:none}
  #jobstate{color:#999}
+ #fb{display:none;padding:12px 16px;border-bottom:1px solid #333;background:#1c1c21}
+ #fb.open{display:block}
+ #fb .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+ #fb select,#fb input[type=text]{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px}
+ #fb .hint{color:#888;font-size:12px}
+ #fb button.danger{background:#5a1f22;border-color:#e5484d}
+ .fbrow{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+ .fbrow .f{width:120px}.fbrow .o{width:130px}.fbrow .v{min-width:220px}
+ #fbRows:empty::after{content:"No rules: everything passes. Add a rule, e.g. Style is crosshatch.";color:#666;font-size:13px;display:block;margin-bottom:8px}
  #export{display:none;padding:12px 16px;border-bottom:1px solid #333;background:#1c1c21}
  #export.open{display:block}
  #export .row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:10px}
@@ -77,8 +87,12 @@ PAGE = """<!DOCTYPE html>
  #xlog{background:#0e0e11;color:#aab;font:12px ui-monospace,monospace;padding:8px;border-radius:6px;max-height:140px;overflow:auto;white-space:pre-wrap;margin:0}
  #xlog:empty{display:none}
  .chip.style{background:#4a3a24;color:#f3d9a8}
+ .chip.not{border-color:#e5484d;background:#4a1f24;text-decoration:line-through}
+ select.t{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px;max-width:200px}
  .chip.set{background:#1f4038;color:#a8f0d6}
  #tagbar .sep{width:1px;align-self:stretch;background:#333;margin:0 4px}
+ #selbar select{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px}
+ .chip.subject{background:#243a4a;color:#a8d8f3}
  #selbar input{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px;width:150px}
  header{flex-wrap:wrap}
  input.t{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px}
@@ -143,11 +157,15 @@ PAGE = """<!DOCTYPE html>
  <button data-f="all" class="on">All</button><button data-f="pending">Pending</button>
  <button data-f="accepted">Accepted</button><button data-f="rejected">Rejected</button>
  <span style="width:12px"></span>
- <button data-k="all" class="on">Any kind</button><button data-k="illustration">Art</button><button data-k="title">Titles</button><button data-k="dropcap">Drop caps</button><button data-k="ornament">Ornaments</button>
+ <button data-k="all" class="on">Any type</button><button data-k="illustration">Image</button><button data-k="title">Text</button><button data-k="mixed">Text + image</button><button data-k="logo">Logo</button><button data-k="dropcap">Drop cap</button><button data-k="ornament">Ornament</button>
  <button id="hideDone" title="Hide issues marked done">Hide done</button>
  <button id="acceptAll">Accept all pending shown</button>
  <span style="width:12px"></span>
- <input class="t" id="q" type="search" placeholder="Search tags, issue, label…" size="22">
+ <select class="t" id="magSel" title="Magazine (from the issue name; rename codes in OUT/magazines.json)"><option value="all">All magazines</option></select>
+ <select class="t" id="decSel" title="Decade (from the year in the issue name)"><option value="all">All decades</option></select>
+ <button id="fbToggle" title="Build a filter from rules (type, style, subject, collection, magazine, decade…) and save it">Filters…</button>
+ <select class="t" id="fbSaved" title="Show a saved filter"><option value="">Saved filters</option></select>
+ <input class="t" id="q" type="search" placeholder="Search tags, issue… !tag excludes" title="Comma separated; every term must match. !term leaves matches out. Tag bar: click includes, Shift-click excludes." size="24">
  <input class="t" id="bulkTags" placeholder="tags, comma separated" size="18">
  <button id="bulkAdd" title="Add these tags to every crop shown">Tag shown</button>
  <button id="bulkRemove" title="Remove these tags from every crop shown">Untag shown</button>
@@ -185,6 +203,19 @@ PAGE = """<!DOCTYPE html>
  <div id="jobstate" style="margin-bottom:6px"></div>
  <pre id="log"></pre>
 </section>
+<section id="fb">
+ <div class="row">Show crops matching <select id="fbMatch"><option value="all">all</option><option value="any">any</option></select> of these rules
+  <span id="fbState" class="hint"></span></div>
+ <div id="fbRows"></div>
+ <div class="row">
+  <button id="fbAdd">+ Add rule</button><button id="fbClear">Clear rules</button>
+  <span style="flex:1"></span>
+  <input type="text" id="fbName" placeholder="name, e.g. crosshatch robots" size="24">
+  <button id="fbSave" title="Save these rules under this name (same name overwrites)">Save filter</button>
+  <button id="fbDelete" class="danger" title="Delete the saved filter with this name">Delete</button>
+ </div>
+ <div class="hint">Rules combine with the quick filters above (status, type buttons, magazine, decade, search). A saved filter can be exported from Export… → Crops, and re-running that export re-applies it.</div>
+</section>
 <section id="export">
  <div class="row">
   <label>Name <input type="text" id="xname" list="xnames" placeholder="e.g. astounding37" size="16"></label>
@@ -198,6 +229,7 @@ PAGE = """<!DOCTYPE html>
   <label>Crops <select id="xscope">
    <option value="all">All accepted art</option><option value="shown">Shown now</option><option value="selected">Selected</option>
    <optgroup label="Collections" id="xsets"></optgroup>
+   <optgroup label="Saved filters" id="xfilters"></optgroup>
   </select></label>
   <label>Format <select id="xpreset">
    <option value="replicate">Replicate Flux (zip)</option><option value="flat">Plain folder</option><option value="kohya">kohya_ss</option>
@@ -224,8 +256,12 @@ PAGE = """<!DOCTYPE html>
 <div id="selbar">
  <span class="n"></span>
  <button id="selAccept">Accept</button><button id="selReject">Reject</button>
- <input id="selTags" placeholder="tags, e.g. set:robots" title="Comma separated. set:name puts crops in a collection, style:word describes the look">
+ <input id="selTags" placeholder="e.g. set:robots, subject:robot" title="Comma separated. set:name = collection · style:word = the look · subject:word = what's shown">
  <button id="selTag" title="Add these tags to the selected crops (Enter)">Tag</button><button id="selUntag" title="Remove these tags from the selected crops">Untag</button>
+ <select id="selType" title="Set the type of the selected crops">
+  <option value="">Set type…</option><option value="illustration">Image</option><option value="title">Text</option><option value="mixed">Text + image</option>
+  <option value="logo">Logo</option><option value="dropcap">Drop cap</option><option value="ornament">Ornament</option><option value="auto">Detector's guess</option>
+ </select>
  <button id="selAll" title="Select every crop shown">Select all shown</button>
  <button id="selClear" title="Clear selection (Esc)">Clear</button>
  <button id="selDelete" class="danger" title="Delete the selected images from the output folder (Del)">Delete</button>
@@ -259,22 +295,80 @@ const thumbUrl = r => "/thumb/" + encodeURI(r.file) + (r.v ? "?v=" + r.v : "");
 const imgUrl = r => "/img/" + encodeURI(r.file) + (r.v ? "?v=" + r.v : "");
 const esc = t => String(t).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const normTags = str => str.split(",").map(t => t.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean);
-// every search term must match a tag exactly, or appear in the issue name / label / page
+// every search term must match a tag exactly, or appear in the issue name / label / page;
+// a term starting with ! must not match
 function matches(r){
   if (!query) return true;
   const tags = r.tags || [], hay = `${r.pdf} ${r.label} p${r.page}`.toLowerCase();
-  return query.split(",").map(t => t.trim()).filter(Boolean)
-    .every(t => tags.includes(t) || hay.includes(t));
+  return query.split(",").map(t => t.trim()).filter(Boolean).every(t => {
+    const neg = t.startsWith("!"), w = neg ? t.slice(1).trim() : t;
+    if (!w) return true;
+    const hit = tags.includes(w) || hay.includes(w);
+    return neg ? !hit : hit;
+  });
 }
-const shown = r => (!focus || r.source === focus) && !(hideDone && done.has(r.source)) && (filter==="all"||r.status===filter) && (kind==="all"||kindOf(r)===kind) && matches(r);
+// magazine and decade come from the issue name: "AN_1960_06.pdf" -> AN / 1960s,
+// "Astounding Science Fiction 1937 No 18#5.pdf" -> Astounding Science Fiction / 1930s
+const MAGS = __MAGS__, magCache = new Map();
+// cut the name at the first year, volume, number, month or digit: everything before it is the magazine
+const MAG_CUT = /(^|\s)(1[89]\d\d|20\d\d|v\s?\d|vol|no\s|january|february|march|april|may|june|july|august|september|october|november|december|\d)|[#\[(]/i;
+function magOf(pdf){
+  if (magCache.has(pdf)) return magCache.get(pdf);
+  let s = String(pdf || "").replace(/\.(pdf|zip|cbz|cbr)$/i, "").replace(/_jp2$/i, "").replace(/[_-]+/g, " ");
+  const cut = s.search(MAG_CUT);
+  if (cut >= 0) s = s.slice(0, cut);
+  s = s.replace(/\s+/g, " ").trim() || "Unknown";
+  if (s === s.toLowerCase()) s = s.replace(/(^|\s)\S/g, c => c.toUpperCase());
+  const m = MAGS[s] || s; magCache.set(pdf, m); return m;
+}
+function decOf(pdf){
+  const y = String(pdf || "").match(/(?<!\d)(18[89]\d|19\d\d|20[0-4]\d)(?!\d)/);
+  return y ? Math.floor(+y[1] / 10) * 10 + "s" : "Unknown";
+}
+let mag = "all", dec = "all";
+// filter builder state; filters.py evaluates the same rules for exports, keep the two in step
+let fb = store.get("fb", {match: "all", rules: []}), fbActive = store.get("fbName", "");
+function fbTest(r, f, v){
+  const tags = r.tags || [], lv = v.toLowerCase();
+  switch (f) {
+    case "type": return kindOf(r) === v;
+    case "style": return tags.includes("style:" + lv);
+    case "subject": return tags.includes(lv) || tags.includes("subject:" + lv);
+    case "collection": return tags.includes("set:" + lv);
+    case "tag": return tags.includes(lv);
+    case "magazine": return magOf(r.pdf) === v;
+    case "decade": return decOf(r.pdf) === v;
+    case "status": return r.status === v;
+    case "issue": return String(r.pdf || "").toLowerCase().includes(lv);
+  }
+  return false;
+}
+function fbOk(r){
+  const rules = fb.rules.filter(x => x.value);
+  if (!rules.length) return true;
+  const hit = x => fbTest(r, x.field, x.value) !== (x.op === "not");
+  return fb.match === "any" ? rules.some(hit) : rules.every(hit);
+}
+const shown = r => (!focus || r.source === focus) && !(hideDone && done.has(r.source)) && (filter==="all"||r.status===filter) && (kind==="all"||kindOf(r)===kind) && (mag==="all"||magOf(r.pdf)===mag) && (dec==="all"||decOf(r.pdf)===dec) && matches(r) && fbOk(r);
+// fill the magazine / decade pickers with counts over all crops, keeping the current choice
+function renderPickers(){
+  for (const [id, fn, cur, label] of [["magSel", magOf, mag, "All magazines"], ["decSel", decOf, dec, "All decades"]]) {
+    const counts = {};
+    for (const r of recs) { const k = fn(r.pdf); counts[k] = (counts[k] || 0) + 1; }
+    const keys = Object.keys(counts).sort((a, b) => (a === "Unknown") - (b === "Unknown") || a.localeCompare(b));
+    document.getElementById(id).innerHTML = `<option value="all">${label}</option>` +
+      keys.map(k => `<option value="${esc(k)}"${k === cur ? " selected" : ""}>${esc(k)} (${counts[k]})</option>`).join("");
+  }
+}
 // older manifests stored drop caps as kind "ornament"; the label is authoritative
-const kindOf = r => r.label === "dropcap" ? "dropcap" : r.label === "title" ? "title" : (r.kind || "illustration");
+const KIND_NAMES = {illustration: "image", title: "text", mixed: "text + image", logo: "logo", dropcap: "drop cap", ornament: "ornament"};
+const kindOf = r => KIND_NAMES[r.type] ? r.type : r.label === "dropcap" ? "dropcap" : r.label === "title" ? "title" : (r.kind || "illustration");
 const next = {pending:"rejected", rejected:"accepted", accepted:"pending"};
 
 function card(r, inLb){
   const c = document.createElement("div"); c.className = "card " + r.status;
   c.innerHTML = `${inLb ? "" : `<input type="checkbox" class="pick" title="Select (Shift-click: select a range)"${picks.has(r.id) ? " checked" : ""}>`}<button class="del" title="Delete this image from the output folder (Shift-click: no confirm)">🗑</button><img loading="lazy"${inLb ? "" : ` class="zoom" title="Open in gallery"`} src="${inLb ? imgUrl(r) : thumbUrl(r)}" ${inLb ? "" : `onerror="this.onerror=null;this.src='${imgUrl(r)}'"`}>
-    <div class="m" title="Click: pending -> rejected -> accepted"><span>p${r.page} · ${esc(r.label)}</span><span>${esc(r.detector)} ${r.score}</span></div>
+    <div class="m" title="Click: pending -> rejected -> accepted"><span>p${r.page} · ${esc(KIND_NAMES[kindOf(r)] || r.label)}${r.label === "cover" ? " · cover" : ""}${r.type ? " ✎" : ""}</span><span>${esc(r.detector)} ${r.score}</span></div>
     <div class="tags">${(r.tags||[]).map(t => `<span class="chip${chipKind(t)}" data-t="${esc(t)}">${esc(t)}<span class="x" title="Remove tag">×</span></span>`).join("")}
       <input placeholder="+ tag" title="Enter to add; commas for several"></div>`;
   c.querySelector(".del").onclick = e => { e.stopPropagation(); deleteImages([r], e.shiftKey); };
@@ -304,14 +398,16 @@ function renderTagbar(){
   const active = query.split(",").map(t => t.trim());
   const bar = document.getElementById("tagbar");
   // collections first, then the rest by count
-  const chip = ([t, n]) => `<span class="chip${active.includes(t) ? " on" : ""}${chipKind(t)}" data-t="${esc(t)}">${esc(t)} <span class="n">${n}</span></span>`;
+  const chip = ([t, n]) => `<span class="chip${active.includes(t) ? " on" : ""}${active.includes("!" + t) ? " not" : ""}${chipKind(t)}" data-t="${esc(t)}" title="Click: only crops with this tag · Shift-click: hide crops with it">${esc(t)} <span class="n">${n}</span></span>`;
   const all = Object.entries(counts).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]));
-  const sets = all.filter(([t]) => t.startsWith("set:")), rest = all.filter(([t]) => !t.startsWith("set:"));
-  bar.innerHTML = sets.map(chip).join("") + (sets.length && rest.length ? `<span class="sep"></span>` : "") + rest.map(chip).join("");
-  for (const ch of bar.querySelectorAll(".chip")) ch.onclick = () => toggleQueryTag(ch.dataset.t);
+  // groups: collections, styles, subjects, everything else
+  const ns = t => ["set:", "style:", "subject:"].findIndex(p => t.startsWith(p));
+  const groups = [0, 1, 2, -1].map(i => all.filter(([t]) => ns(t) === i)).filter(g => g.length);
+  bar.innerHTML = groups.map(g => g.map(chip).join("")).join(`<span class="sep"></span>`);
+  for (const ch of bar.querySelectorAll(".chip")) ch.onclick = e => toggleQueryTag(ch.dataset.t, e.shiftKey);
   if (typeof xCollections === "function") xCollections();
 }
-function chipKind(t){ return t.startsWith("set:") ? " set" : t.startsWith("style:") ? " style" : ""; }
+function chipKind(t){ return t.startsWith("set:") ? " set" : t.startsWith("style:") ? " style" : t.startsWith("subject:") ? " subject" : ""; }
 function updateCount(){
   const n = s => recs.filter(r=>r.status===s).length;
   document.getElementById("count").textContent = `${recs.filter(shown).length} shown · ${recs.length} crops · ${n("accepted")} accepted · ${n("rejected")} rejected · ${n("pending")} pending`;
@@ -323,7 +419,7 @@ function render(){
   if (focus) document.getElementById("unfocus").onclick = () => { focus = null; view = "issues"; render(); };
   for (const id of ["expandAll", "collapseAll"]) document.getElementById(id).style.display = view === "wall" && !focus ? "" : "none";
   view === "issues" ? renderIssues() : renderWall();
-  updateCount(); renderTagbar(); syncPicks();
+  updateCount(); renderTagbar(); renderPickers(); syncPicks();
 }
 function groupShown(){
   const groups = {};
@@ -418,6 +514,13 @@ async function tagPicked(add){
 }
 document.getElementById("selTag").onclick = () => tagPicked(true);
 document.getElementById("selUntag").onclick = () => tagPicked(false);
+document.getElementById("selType").onchange = async e => {
+  const type = e.target.value, rs = pickedRecs(); e.target.value = "";
+  if (!type || !rs.length) return;
+  if (!await post("/api/type", {ids: rs.map(r => r.id), type})) return;
+  for (const r of rs) type === "auto" ? delete r.type : r.type = type;
+  refresh(rs);
+};
 document.getElementById("selTags").onkeydown = e => { if (e.key === "Enter") tagPicked(true); };
 document.addEventListener("keydown", e => {
   if (lb.open || !picks.size || e.target.matches?.("input, textarea, select")) return;
@@ -595,11 +698,16 @@ async function removeScrape(source, name, n){
 }
 document.getElementById("hideDone").onclick = e => { hideDone = !hideDone; e.target.classList.toggle("on", hideDone); render(); };
 function setQuery(q){ query = q; document.getElementById("q").value = q; render(); }
-function toggleQueryTag(t){
+// click: include the tag; Shift-click: exclude it; clicking the same way again clears it
+function toggleQueryTag(t, exclude){
+  const want = exclude ? "!" + t : t;
   const terms = query.split(",").map(x => x.trim()).filter(Boolean);
-  setQuery((terms.includes(t) ? terms.filter(x => x !== t) : [...terms, t]).join(", "));
+  const rest = terms.filter(x => x !== t && x !== "!" + t);
+  setQuery((terms.includes(want) ? rest : [...rest, want]).join(", "));
 }
 document.getElementById("q").oninput = e => { query = e.target.value.toLowerCase(); render(); };
+document.getElementById("magSel").onchange = e => { mag = e.target.value; render(); };
+document.getElementById("decSel").onchange = e => { dec = e.target.value; render(); };
 for (const [id, isAdd] of [["bulkAdd", true], ["bulkRemove", false]]) document.getElementById(id).onclick = async () => {
   const tags = normTags(document.getElementById("bulkTags").value);
   const rs = recs.filter(shown);
@@ -704,10 +812,11 @@ let xTimer = null, xExports = [];
 const xOpen = () => $("export").classList.contains("open");
 function xBody(){
   const v = $("xscope").value || "all", collection = v.startsWith("set:") ? v : "";
-  const scope = collection ? "collection" : v;
+  const filter = v.startsWith("filter:") ? v.slice(7) : "";
+  const scope = collection ? "collection" : filter ? "filter" : v;
   const ids = scope === "selected" ? [...picks] : scope === "shown" ? recs.filter(shown).map(r => r.id) : [];
   return {name: $("xname").value.trim() || "preview", trigger: $("xtrig").value.trim(), focus: $("xfocus").value,
-    subject: normTags($("xsubj").value), style: $("xstyle").value.trim(), scope, ids, collection,
+    subject: normTags($("xsubj").value), style: $("xstyle").value.trim(), scope, ids, collection, filter,
     preset: $("xpreset").value, captions: $("xcap").value, min_side: +$("xmin").value};
 }
 function xHint(){
@@ -758,6 +867,7 @@ function xApply(st){
   $("xcap").value = st.captions || "natural"; $("xmin").value = String(st.min_side || 1024);
   const set = (st.tags || []).find(t => t.startsWith("set:"));
   if (set && [...$("xscope").options].some(o => o.value === set)) $("xscope").value = set;
+  if (st.filter && [...$("xscope").options].some(o => o.value === "filter:" + st.filter)) $("xscope").value = "filter:" + st.filter;
 }
 $("exportToggle").onclick = () => {
   $("export").classList.toggle("open");
@@ -765,7 +875,11 @@ $("exportToggle").onclick = () => {
 };
 for (const id of xFields) $(id).addEventListener(id === "xname" ? "change" : "input", () => {
   if (id === "xname") { const e = xExports.find(e => e.name === $("xname").value.trim()); if (e) xApply(e.settings); }
-  if (id === "xscope" && $("xscope").value.startsWith("set:") && !$("xname").value.trim()) $("xname").value = $("xscope").value.slice(4);
+  if (id === "xscope" && !$("xname").value.trim()) {
+    const v = $("xscope").value;
+    if (v.startsWith("set:")) $("xname").value = v.slice(4);
+    else if (v.startsWith("filter:")) $("xname").value = v.slice(7).replace(/[^A-Za-z0-9._-]+/g, "_");
+  }
   store.set("export", Object.fromEntries(xFields.map(f => [f, $(f).value])));
   xHint(); xSchedule();
 });
@@ -776,12 +890,117 @@ $("xrun").onclick = async () => {
   const body = xBody();
   if (!$("xname").value.trim()) return alert("Give the export a name first.");
   if (!body.trigger && !confirm("No trigger word: the LoRA will apply without one. Export anyway?")) return;
-  if (body.focus === "subject" && !body.subject.length && (body.scope === "all" || body.scope === "collection"))
+  if (body.focus === "subject" && !body.subject.length && ["all", "collection", "filter"].includes(body.scope))
     return alert("Subject focus needs subject tags: the tags the trigger stands for.");
   const d = await post("/api/export", body);
   if (!d) return;
   $("xlog").textContent = "Queued…"; startPolling();
 };
+
+// ---- filter builder UI
+const FB_FIELDS = {type: "Type", style: "Style", subject: "Subject", collection: "Collection", tag: "Any tag",
+  magazine: "Magazine", decade: "Decade", status: "Status", issue: "Issue name"};
+let fbSaved = {};
+// values to offer for a field, with crop counts
+function fbValues(field){
+  const c = {}, add = k => { if (k) c[k] = (c[k] || 0) + 1; };
+  for (const r of recs) {
+    if (field === "type") add(kindOf(r));
+    else if (field === "magazine") add(magOf(r.pdf));
+    else if (field === "decade") add(decOf(r.pdf));
+    else if (field === "status") add(r.status);
+    else for (const t of r.tags || []) {
+      if (field === "tag") add(t);
+      else if (field === "style" && t.startsWith("style:")) add(t.slice(6));
+      else if (field === "collection" && t.startsWith("set:")) add(t.slice(4));
+      else if (field === "subject" && !t.startsWith("set:") && !t.startsWith("style:")) add(t.startsWith("subject:") ? t.slice(8) : t);
+    }
+  }
+  return c;
+}
+const fbClean = () => ({match: fb.match, rules: fb.rules.filter(x => x.value).map(({field, op, value}) => ({field, op, value}))});
+function fbRender(){
+  $("fbMatch").value = fb.match;
+  const rows = $("fbRows"); rows.innerHTML = "";
+  fb.rules.forEach((x, i) => {
+    const row = document.createElement("div"); row.className = "fbrow";
+    const isText = x.field === "issue";
+    const opName = k => isText ? (k === "is" ? "contains" : "doesn't contain") : (k === "is" ? "is" : "is not");
+    let val;
+    if (isText) val = `<input class="v" type="text" value="${esc(x.value)}" placeholder="part of the issue name">`;
+    else {
+      const c = fbValues(x.field);
+      if (x.value && !(x.value in c)) c[x.value] = 0;
+      const label = k => x.field === "type" ? (KIND_NAMES[k] || k) : k;
+      val = `<select class="v"><option value="">choose…</option>` + Object.keys(c).sort()
+        .map(k => `<option value="${esc(k)}"${k === x.value ? " selected" : ""}>${esc(label(k))} (${c[k]})</option>`).join("") + `</select>`;
+    }
+    row.innerHTML = `<select class="f">${Object.entries(FB_FIELDS).map(([k, l]) => `<option value="${k}"${k === x.field ? " selected" : ""}>${l}</option>`).join("")}</select>` +
+      `<select class="o">${["is", "not"].map(k => `<option value="${k}"${k === x.op ? " selected" : ""}>${opName(k)}</option>`).join("")}</select>` +
+      val + `<button class="rm" title="Remove this rule">×</button>`;
+    row.querySelector(".f").onchange = e => { x.field = e.target.value; x.value = ""; fbChanged(true); };
+    row.querySelector(".o").onchange = e => { x.op = e.target.value; fbChanged(); };
+    row.querySelector(".v").addEventListener(isText ? "input" : "change", e => { x.value = e.target.value.trim(); fbChanged(); });
+    row.querySelector(".rm").onclick = () => { fb.rules.splice(i, 1); fbChanged(true); };
+    rows.append(row);
+  });
+  $("fbName").value = fbActive;
+  fbBadge();
+}
+function fbBadge(){
+  const n = fbClean().rules.length, saved = fbSaved[fbActive];
+  $("fbToggle").textContent = n ? `Filters… (${n})` : "Filters…";
+  $("fbToggle").classList.toggle("on", n > 0);
+  const same = saved && JSON.stringify(saved) === JSON.stringify(fbClean());
+  $("fbState").textContent = !fbActive ? "" : same ? `· saved as "${fbActive}"` : saved ? `· "${fbActive}" edited, not saved` : "";
+  $("fbDelete").disabled = !saved;
+  const sel = $("fbSaved");
+  sel.innerHTML = `<option value="">Saved filters</option>` + Object.keys(fbSaved).sort()
+    .map(k => `<option value="${esc(k)}">${esc(k)}${k === fbActive && !same ? " (edited)" : ""}</option>`).join("") +
+    (n ? `<option value="__clear">— clear filter —</option>` : "");
+  sel.value = fbActive in fbSaved ? fbActive : "";
+}
+function fbChanged(rebuild){
+  store.set("fb", fb); store.set("fbName", fbActive);
+  rebuild ? fbRender() : fbBadge();
+  render();
+}
+function fbLoad(name){
+  fb = name && fbSaved[name] ? JSON.parse(JSON.stringify(fbSaved[name])) : {match: "all", rules: []};
+  fbActive = name && fbSaved[name] ? name : "";
+  fbChanged(true);
+}
+function xFilters(){
+  const g = $("xfilters"), sel = $("xscope");
+  g.innerHTML = Object.keys(fbSaved).sort().map(k => `<option value="filter:${esc(k)}">${esc(k)}</option>`).join("");
+  const want = store.get("export", {}).xscope;
+  if (sel.value === "all" && want && [...sel.options].some(o => o.value === want)) sel.value = want;
+}
+async function fbSavePost(body){
+  const d = await post("/api/filters", body);
+  if (!d) return false;
+  fbSaved = d; xFilters(); return true;
+}
+$("fbToggle").onclick = () => { $("fb").classList.toggle("open"); if ($("fb").classList.contains("open")) fbRender(); };
+$("fbMatch").onchange = e => { fb.match = e.target.value; fbChanged(); };
+$("fbAdd").onclick = () => { fb.rules.push({field: "style", op: "is", value: ""}); fbChanged(true); };
+$("fbClear").onclick = () => { fb = {match: "all", rules: []}; fbActive = ""; fbChanged(true); };
+$("fbSaved").onchange = e => {
+  const v = e.target.value;
+  fbLoad(v === "__clear" ? "" : v);
+};
+$("fbSave").onclick = async () => {
+  const name = $("fbName").value.trim().replace(/ +/g, " ");
+  if (!name) return $("fbName").focus();
+  if (!fbClean().rules.length) return alert("Add at least one rule with a value first.");
+  if (name in fbSaved && name !== fbActive && !confirm(`Replace the saved filter "${name}"?`)) return;
+  if (await fbSavePost({name, filter: fbClean()})) { fbActive = name; fbChanged(true); }
+};
+$("fbDelete").onclick = async () => {
+  if (!(fbActive in fbSaved) || !confirm(`Delete the saved filter "${fbActive}"? Exports made from it can't be re-run until a filter with that name exists again.`)) return;
+  if (await fbSavePost({name: fbActive, delete: true})) { fbActive = ""; fbChanged(true); }
+};
+fetch("/api/filters").then(r => r.json()).then(d => { fbSaved = d; fbBadge(); xFilters(); });
 </script></body></html>
 """
 
@@ -1018,7 +1237,7 @@ def remove_source(out_dir: Path, source: str) -> int:
     return len(dropped)
 
 
-def export_options(body: dict):
+def export_options(body: dict, out_dir: Path):
     """ExportOptions from the Export panel; scope "all" uses the default filters, otherwise explicit ids."""
     from .export import KINDS, ExportOptions
 
@@ -1030,7 +1249,14 @@ def export_options(body: dict):
     if scope in ("selected", "shown") and not ids:
         raise ValueError("Nothing in scope: select or show some crops first")
     extra = {}
-    if scope == "collection":
+    if scope == "filter":
+        from .filters import get_filter, mentions_status
+
+        fname = str(body.get("filter") or "")
+        flt = get_filter(out_dir, fname)  # raises ValueError if missing
+        # rejected crops stay out unless the filter itself has a status rule
+        extra = {"filter": fname, "status": "any" if mentions_status(flt) else "unrejected", "kinds": list(KINDS)}
+    elif scope == "collection":
         tag = " ".join(str(body.get("collection") or "").lower().split())
         if not tag.startswith("set:") or len(tag) < 5:
             raise ValueError("Pick a collection (a set: tag)")
@@ -1108,7 +1334,7 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
             if path == "/":
                 # read fresh each time: an extract job may have added records
                 data = records_json()[0].replace("</", "<\\/")
-                page = PAGE.replace("__RECORDS__", data).replace("__DONE__", json.dumps(sorted(load_done(out_dir))))
+                page = PAGE.replace("__RECORDS__", data).replace("__DONE__", json.dumps(sorted(load_done(out_dir)))).replace("__MAGS__", json.dumps(load_aliases(out_dir)).replace("</", "<\\/"))
                 return self._send(200, page.encode(), "text/html; charset=utf-8")
             if path == "/api/records":
                 return self._send(200, records_json()[0].encode(), "application/json")
@@ -1123,6 +1349,8 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                 })
             if path == "/api/job":
                 return self._json(job.state())
+            if path == "/api/filters":
+                return self._json(load_filters(out_dir))
             if path == "/api/exports":
                 from .export import list_exports
 
@@ -1156,6 +1384,34 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                         rec = idx.get(rid)
                         if rec:
                             rec["status"] = status
+                    man.save()
+                return self._json({})
+
+            if path == "/api/filters":
+                body = self._body()
+                try:
+                    with save_lock:
+                        d = save_filter(out_dir, str(body.get("name") or ""), None if body.get("delete") else body.get("filter") or {})
+                except ValueError as e:
+                    return self._text(str(e), 400)
+                return self._json(d)
+
+            if path == "/api/type":
+                from .export import KINDS
+
+                body = self._body()
+                kind = body.get("type")
+                if kind not in (*KINDS, "auto"):
+                    return self._text("bad type", 400)
+                with save_lock:
+                    man = Manifest(out_dir)
+                    idx = {r["id"]: r for r in man.records}
+                    for rid in body.get("ids", []):
+                        if rec := idx.get(rid):
+                            if kind == "auto":
+                                rec.pop("type", None)
+                            else:
+                                rec["type"] = kind
                     man.save()
                 return self._json({})
 
@@ -1250,7 +1506,7 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
 
                 body = self._body()
                 try:
-                    opt = export_options(body)
+                    opt = export_options(body, out_dir)
                     if path == "/api/export/preview":
                         return self._json(xp.preview(out_dir, opt))
                     xp._check(opt)
@@ -1265,7 +1521,7 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                 args = ["export", str(out_dir), "-n", opt.name, "--preset", opt.preset, "-t", opt.trigger,
                         "-s", opt.style, "--focus", opt.focus, "--subject", ",".join(opt.subject),
                         "--captions", opt.captions, "--min-side", str(opt.min_side), "--ids", str(ids_file),
-                        "--issues", "", "--tags", ",".join(opt.tags), "--status", opt.status, "--kinds", ",".join(opt.kinds)]
+                        "--filter", opt.filter, "--issues", "", "--tags", ",".join(opt.tags), "--status", opt.status, "--kinds", ",".join(opt.kinds)]
                 if not job.add(f"Export {opt.name}", f"export:{key}", args):
                     return self._text(f"Export {opt.name} is already queued", 409)
                 return self._json({"queued": 1})
