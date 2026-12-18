@@ -256,12 +256,12 @@ PAGE = """<!DOCTYPE html>
  <button data-v="issues">Issues</button><button data-v="wall" class="on">Wall</button>
  <span id="crumb"></span>
  <span style="flex:1"></span>
- <button id="viewSelAll" title="Select every crop shown (⌘A)">Select all</button>
+ <button id="viewSelAll" title="Select every crop shown (⌘A)">Select all</button><button id="viewSelNone" title="Unselect everything (Esc or ⇧⌘A)">Unselect all</button>
  <button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button>
 </div>
 <div id="rankbar"><span id="ranklabel"></span>
  <label>Show top <select id="rankTop"><option>50</option><option selected>100</option><option>200</option><option>500</option><option value="0">all</option></select></label>
- <button id="rankSelAll" title="Select every crop shown (⌘A), then untick the misses">Select all</button>
+ <button id="rankSelAll" title="Select every crop shown (⌘A), then untick the misses">Select all</button><button id="rankSelNone" title="Unselect everything (Esc or ⇧⌘A)">Unselect all</button>
  <button id="rankClear">Clear ranking</button>
  <span style="flex:1"></span><span id="clipnote"></span></div>
 <main id="main"></main>
@@ -276,7 +276,7 @@ PAGE = """<!DOCTYPE html>
  </select>
  <button id="selLike" title="Rank every crop by how much it looks like the selected ones">More like these</button>
  <button id="selAll" title="Select every crop shown">Select all shown</button>
- <button id="selClear" title="Clear selection (Esc)">Clear</button>
+ <button id="selClear" title="Unselect everything (Esc or ⇧⌘A)">Unselect all</button>
  <button id="selDelete" class="danger" title="Delete the selected images from the output folder (Del)">Delete</button>
 </div>
 <dialog id="lb" tabindex="-1">
@@ -423,13 +423,14 @@ function renderTagbar(){
   const active = query.split(",").map(t => t.trim());
   const bar = document.getElementById("tagbar");
   // collections first, then the rest by count
-  const chip = ([t, n]) => `<span class="chip${active.includes(t) ? " on" : ""}${active.includes("!" + t) ? " not" : ""}${chipKind(t)}" data-t="${esc(t)}" title="Click: only crops with this tag · Shift-click: hide crops with it">${esc(t)} <span class="n">${n}</span></span>`;
+  const chip = ([t, n]) => `<span class="chip${active.includes(t) ? " on" : ""}${active.includes("!" + t) ? " not" : ""}${chipKind(t)}" data-t="${esc(t)}" title="Click: only crops with this tag · Shift-click: hide crops with it">${esc(t)} <span class="n">${n}</span><span class="x" title="Delete this tag from all ${n} crops">×</span></span>`;
   const all = Object.entries(counts).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]));
   // groups: collections, styles, subjects, everything else
   const ns = t => ["set:", "style:", "subject:"].findIndex(p => t.startsWith(p));
   const groups = [0, 1, 2, -1].map(i => all.filter(([t]) => ns(t) === i)).filter(g => g.length);
   bar.innerHTML = groups.map(g => g.map(chip).join("")).join(`<span class="sep"></span>`);
   for (const ch of bar.querySelectorAll(".chip")) ch.onclick = e => toggleQueryTag(ch.dataset.t, e.shiftKey);
+  for (const x of bar.querySelectorAll(".chip .x")) x.onclick = e => { e.stopPropagation(); deleteTag(x.parentElement.dataset.t); };
   if (typeof xCollections === "function") xCollections();
 }
 function chipKind(t){ return t.startsWith("set:") ? " set" : t.startsWith("style:") ? " style" : t.startsWith("subject:") ? " subject" : ""; }
@@ -543,7 +544,8 @@ document.getElementById("selAccept").onclick = () => { const rs = pickedRecs(); 
 document.getElementById("selReject").onclick = () => { const rs = pickedRecs(); if (rs.length) setStatus(rs, "rejected"); };
 function selectShown(){ for (const r of recs.filter(shown)) picks.add(r.id); syncPicks(); }
 for (const id of ["selAll", "rankSelAll", "viewSelAll"]) document.getElementById(id).onclick = selectShown;
-document.getElementById("selClear").onclick = () => { picks.clear(); syncPicks(); };
+function selectNone(){ picks.clear(); syncPicks(); }
+for (const id of ["selClear", "rankSelNone", "viewSelNone"]) document.getElementById(id).onclick = selectNone;
 document.getElementById("selDelete").onclick = deletePicked;
 async function tagPicked(add){
   const inp = document.getElementById("selTags"), tags = normTags(inp.value), rs = pickedRecs();
@@ -561,7 +563,7 @@ document.getElementById("selType").onchange = async e => {
 };
 document.getElementById("selTags").onkeydown = e => { if (e.key === "Enter") tagPicked(true); };
 document.addEventListener("keydown", e => {
-  if (!lb.open && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && !e.target.matches?.("input, textarea, select")) { e.preventDefault(); selectShown(); return; }
+  if (!lb.open && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && !e.target.matches?.("input, textarea, select")) { e.preventDefault(); e.shiftKey ? selectNone() : selectShown(); return; }
   if (lb.open || !picks.size || e.target.matches?.("input, textarea, select")) return;
   if (e.key === "Escape") { picks.clear(); syncPicks(); }
   else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deletePicked(); }
@@ -738,6 +740,15 @@ async function removeScrape(source, name, n){
 }
 document.getElementById("hideDone").onclick = e => { hideDone = !hideDone; e.target.classList.toggle("on", hideDone); render(); };
 function setQuery(q){ query = q; document.getElementById("q").value = q; render(); }
+// remove a tag from every crop that has it, everywhere (not just the crops shown)
+async function deleteTag(t){
+  const rs = recs.filter(r => (r.tags || []).includes(t));
+  if (!rs.length || !confirm(`Delete the tag "${t}" from all ${rs.length} crops that have it?`)) return;
+  const terms = query.split(",").map(x => x.trim()).filter(Boolean);
+  if (terms.includes(t) || terms.includes("!" + t)) setQuery(terms.filter(x => x !== t && x !== "!" + t).join(", "));
+  await setTags(rs, [], [t]);
+  render();
+}
 // click: include the tag; Shift-click: exclude it; clicking the same way again clears it
 function toggleQueryTag(t, exclude){
   const want = exclude ? "!" + t : t;
