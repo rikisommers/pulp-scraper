@@ -100,6 +100,23 @@ out/
   - The builder combines with the quick filters (status, type buttons, magazine, decade, search).
   - Export a saved filter from **Export… → Crops → Saved filters**, or `pulpscrape export out -n NAME --filter "crosshatch robots"`. Each run re-reads the filter, and rejected crops stay out unless the filter has a status rule.
 
+## Image search (CLIP, optional)
+
+Search crops by what's in the picture, and find more like the ones you've picked, before anything is tagged.
+
+```sh
+uv sync --extra clip            # PyTorch + OpenCLIP, ~550 MB in .venv
+uv run pulpscrape embed out     # index every crop: ~3 min for 3,000 on Apple silicon
+```
+
+- **Find in images** (header box): type a description (`robot with ray gun`, `woman's face`, `crosshatched landscape`) and press Enter.
+- **More like these** (selection bar): ranks everything by similarity to the selected crops. It picks up style as well as subject.
+- Results show best first with a similarity score, limited to the top 50/100/200/500. Every other filter still applies, so **Select all shown**, **Tag** and **Export → Shown now** work on the results. **Clear ranking** returns to the normal view.
+- New crops (after a scrape or a manual crop) aren't searchable until you index again: the bar shows how many are missing, and **Update index** runs it from the page. Only new or changed crops are processed.
+- **Where things live:**
+  - The model (OpenCLIP ViT-B/16, LAION-2B, ~570 MB) downloads once into `~/.cache/huggingface`. To keep it elsewhere, e.g. an external drive, create a folder there and set `export PULPSCRAPE_MODEL_DIR=/Volumes/Drive/models` in `~/.zshrc`. If that folder is missing (drive unplugged) it stops with an error rather than downloading again.
+  - The index is `OUT/_clip/` (~5 MB per 3,000 crops).
+
 ## Export a LoRA dataset
 
 Accepted crops become a training set: each image gets a same-name `.txt` caption.

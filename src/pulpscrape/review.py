@@ -72,6 +72,11 @@ PAGE = """<!DOCTYPE html>
  .fbrow{display:flex;gap:6px;align-items:center;margin-bottom:6px}
  .fbrow .f{width:120px}.fbrow .o{width:130px}.fbrow .v{min-width:220px}
  #fbRows:empty::after{content:"No rules: everything passes. Add a rule, e.g. Style is crosshatch.";color:#666;font-size:13px;display:block;margin-bottom:8px}
+ #rankbar{padding:8px 16px;display:none;gap:8px;align-items:center;flex-wrap:wrap;background:#1d2030;border-bottom:1px solid #333}
+ #rankbar.on{display:flex}
+ #rankbar select{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:4px 6px}
+ #clipnote{color:#888;font-size:12px}
+ .card .score{position:absolute;top:6px;right:38px;background:#000a;color:#cfd2ff;font-size:11px;border-radius:4px;padding:1px 5px}
  #export{display:none;padding:12px 16px;border-bottom:1px solid #333;background:#1c1c21}
  #export.open{display:block}
  #export .row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:10px}
@@ -165,6 +170,7 @@ PAGE = """<!DOCTYPE html>
  <select class="t" id="decSel" title="Decade (from the year in the issue name)"><option value="all">All decades</option></select>
  <button id="fbToggle" title="Build a filter from rules (type, style, subject, collection, magazine, decade…) and save it">Filters…</button>
  <select class="t" id="fbSaved" title="Show a saved filter"><option value="">Saved filters</option></select>
+ <input class="t" id="vq" type="search" placeholder="Find in images: robot with ray gun" title="Search by what's in the picture (CLIP image index). Enter to search." size="24">
  <input class="t" id="q" type="search" placeholder="Search tags, issue… !tag excludes" title="Comma separated; every term must match. !term leaves matches out. Tag bar: click includes, Shift-click excludes." size="24">
  <input class="t" id="bulkTags" placeholder="tags, comma separated" size="18">
  <button id="bulkAdd" title="Add these tags to every crop shown">Tag shown</button>
@@ -250,8 +256,14 @@ PAGE = """<!DOCTYPE html>
  <button data-v="issues">Issues</button><button data-v="wall" class="on">Wall</button>
  <span id="crumb"></span>
  <span style="flex:1"></span>
+ <button id="viewSelAll" title="Select every crop shown (⌘A)">Select all</button>
  <button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button>
 </div>
+<div id="rankbar"><span id="ranklabel"></span>
+ <label>Show top <select id="rankTop"><option>50</option><option selected>100</option><option>200</option><option>500</option><option value="0">all</option></select></label>
+ <button id="rankSelAll" title="Select every crop shown (⌘A), then untick the misses">Select all</button>
+ <button id="rankClear">Clear ranking</button>
+ <span style="flex:1"></span><span id="clipnote"></span></div>
 <main id="main"></main>
 <div id="selbar">
  <span class="n"></span>
@@ -262,6 +274,7 @@ PAGE = """<!DOCTYPE html>
   <option value="">Set type…</option><option value="illustration">Image</option><option value="title">Text</option><option value="mixed">Text + image</option>
   <option value="logo">Logo</option><option value="dropcap">Drop cap</option><option value="ornament">Ornament</option><option value="auto">Detector's guess</option>
  </select>
+ <button id="selLike" title="Rank every crop by how much it looks like the selected ones">More like these</button>
  <button id="selAll" title="Select every crop shown">Select all shown</button>
  <button id="selClear" title="Clear selection (Esc)">Clear</button>
  <button id="selDelete" class="danger" title="Delete the selected images from the output folder (Del)">Delete</button>
@@ -349,7 +362,19 @@ function fbOk(r){
   const hit = x => fbTest(r, x.field, x.value) !== (x.op === "not");
   return fb.match === "any" ? rules.some(hit) : rules.every(hit);
 }
-const shown = r => (!focus || r.source === focus) && !(hideDone && done.has(r.source)) && (filter==="all"||r.status===filter) && (kind==="all"||kindOf(r)===kind) && (mag==="all"||magOf(r.pdf)===mag) && (dec==="all"||decOf(r.pdf)===dec) && matches(r) && fbOk(r);
+// CLIP ranking: when active, only the best-scoring N of the otherwise-shown crops are shown, in score order
+let rank = null, rankTop = new Set(), rankN = 100;  // rank: {label, order: [ids best first], score: Map}
+const shownBase = r => (!focus || r.source === focus) && !(hideDone && done.has(r.source)) && (filter==="all"||r.status===filter) && (kind==="all"||kindOf(r)===kind) && (mag==="all"||magOf(r.pdf)===mag) && (dec==="all"||decOf(r.pdf)===dec) && matches(r) && fbOk(r);
+const shown = r => shownBase(r) && (!rank || rankTop.has(r.id));
+function computeRankTop(){
+  rankTop = new Set();
+  if (!rank) return;
+  const byId = new Map(recs.map(r => [r.id, r]));
+  for (const id of rank.order) {
+    const r = byId.get(id);
+    if (r && shownBase(r)) { rankTop.add(id); if (rankN && rankTop.size >= rankN) break; }
+  }
+}
 // fill the magazine / decade pickers with counts over all crops, keeping the current choice
 function renderPickers(){
   for (const [id, fn, cur, label] of [["magSel", magOf, mag, "All magazines"], ["decSel", decOf, dec, "All decades"]]) {
@@ -413,6 +438,7 @@ function updateCount(){
   document.getElementById("count").textContent = `${recs.filter(shown).length} shown · ${recs.length} crops · ${n("accepted")} accepted · ${n("rejected")} rejected · ${n("pending")} pending`;
 }
 function render(){
+  computeRankTop();
   for (const b of document.querySelectorAll("#viewbar button[data-v]")) b.classList.toggle("on", b.dataset.v === view && !(view === "wall" && focus));
   const crumb = document.getElementById("crumb");
   crumb.innerHTML = focus ? `› ${esc(recs.find(r => r.source === focus)?.pdf || "")} <button id="unfocus">← Back to issues</button>` : "";
@@ -428,6 +454,17 @@ function groupShown(){
 }
 function renderWall(){
   const main = document.getElementById("main"); main.innerHTML = "";
+  if (rank) {
+    const byId = new Map(recs.map(r => [r.id, r]));
+    const g = document.createElement("div"); g.className = "grid"; g.style.paddingTop = "12px"; main.append(g);
+    for (const id of rankTop) {
+      const r = byId.get(id), c = card(r);
+      const b = document.createElement("span"); b.className = "score"; b.textContent = rank.score.get(id).toFixed(2);
+      b.title = "Similarity (higher = closer)"; c.append(b); g.append(c);
+    }
+    if (!rankTop.size) main.innerHTML = `<p style="padding:16px;color:#888">Nothing matches the current filters.</p>`;
+    return;
+  }
   for (const [source, rs] of Object.entries(groupShown())) {
     const total = recs.filter(r => r.source === source).length;
     const isCollapsed = !focus && collapsed.has(source);
@@ -504,7 +541,8 @@ async function deletePicked(){
 }
 document.getElementById("selAccept").onclick = () => { const rs = pickedRecs(); if (rs.length) setStatus(rs, "accepted"); };
 document.getElementById("selReject").onclick = () => { const rs = pickedRecs(); if (rs.length) setStatus(rs, "rejected"); };
-document.getElementById("selAll").onclick = () => { for (const r of recs.filter(shown)) picks.add(r.id); syncPicks(); };
+function selectShown(){ for (const r of recs.filter(shown)) picks.add(r.id); syncPicks(); }
+for (const id of ["selAll", "rankSelAll", "viewSelAll"]) document.getElementById(id).onclick = selectShown;
 document.getElementById("selClear").onclick = () => { picks.clear(); syncPicks(); };
 document.getElementById("selDelete").onclick = deletePicked;
 async function tagPicked(add){
@@ -523,6 +561,7 @@ document.getElementById("selType").onchange = async e => {
 };
 document.getElementById("selTags").onkeydown = e => { if (e.key === "Enter") tagPicked(true); };
 document.addEventListener("keydown", e => {
+  if (!lb.open && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && !e.target.matches?.("input, textarea, select")) { e.preventDefault(); selectShown(); return; }
   if (lb.open || !picks.size || e.target.matches?.("input, textarea, select")) return;
   if (e.key === "Escape") { picks.clear(); syncPicks(); }
   else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deletePicked(); }
@@ -532,7 +571,8 @@ const cardEl = id => document.querySelector(`#main .card[data-id="${CSS.escape(i
 const lb = document.getElementById("lb");
 let lbList = [], lbIdx = 0;
 function openLightbox(r){
-  lbList = Object.entries(groupShown()).filter(([s]) => focus || !collapsed.has(s)).flatMap(([, rs]) => rs);
+  lbList = rank ? recs.filter(x => rankTop.has(x.id)).sort((a, b) => rank.score.get(b.id) - rank.score.get(a.id))
+    : Object.entries(groupShown()).filter(([s]) => focus || !collapsed.has(s)).flatMap(([, rs]) => rs);
   lbIdx = Math.max(0, lbList.indexOf(r));
   lbRender();
   if (!lb.open) { lb.showModal(); lb.focus(); }  // focus the dialog, not its first button
@@ -661,7 +701,7 @@ function refresh(rs){
   // rebuild everything only if a crop left or entered the current view; otherwise patch cards
   const olds = rs.map(r => cardEl(r.id));
   const inView = r => view === "wall" && (focus || !collapsed.has(r.source));
-  if (view !== "wall" || rs.some((r, i) => shown(r) !== !!olds[i] && inView(r))) return render();
+  if (view !== "wall" || rank || rs.some((r, i) => shown(r) !== !!olds[i] && inView(r))) return render();
   rs.forEach((r, i) => olds[i]?.replaceWith(card(r)));
   renderTagbar(); updateCount(); xSchedule();
 }
@@ -778,7 +818,7 @@ async function poll(){
   }
   // pull in new crops each time an issue finishes, not just at the end
   const finished = q.filter(i => ["done", "failed", "stopped"].includes(i.state)).length;
-  if (finished !== finishedSeen) { if (finishedSeen >= 0) { await reloadRecords(); loadSources(); if (xOpen()) xLoadExports(); } finishedSeen = finished; }
+  if (finished !== finishedSeen) { if (finishedSeen >= 0) { await reloadRecords(); loadSources(); if (xOpen()) xLoadExports(); clipStatus(); } finishedSeen = finished; }
   if (!d.busy && polling) { clearInterval(polling); polling = null; }
 }
 async function reloadRecords(){ recs = await (await fetch("/api/records")).json(); render(); }
@@ -1001,6 +1041,48 @@ $("fbDelete").onclick = async () => {
   if (await fbSavePost({name: fbActive, delete: true})) { fbActive = ""; fbChanged(true); }
 };
 fetch("/api/filters").then(r => r.json()).then(d => { fbSaved = d; fbBadge(); xFilters(); });
+
+// ---- CLIP: more like these / search in images
+let clipState = null;
+async function clipStatus(){
+  clipState = await (await fetch("/api/clip")).json();
+  const n = $("clipnote");
+  if (!clipState.available) {
+    $("vq").placeholder = "Image search: uv sync --extra clip"; $("vq").disabled = true; $("selLike").disabled = true;
+    n.textContent = ""; return;
+  }
+  n.innerHTML = clipState.missing
+    ? `${clipState.missing} of ${clipState.total} crops not in the image index <button id="clipIndex">Update index</button>`
+    : `Image index: all ${clipState.total} crops`;
+  $("clipIndex")?.addEventListener("click", clipIndex);
+  $("rankbar").classList.toggle("on", !!rank || clipState.missing > 0);
+}
+async function clipIndex(){
+  if (!await post("/api/clip/index", {})) return;
+  $("clipnote").textContent = "Indexing… (progress in Scrape… log)"; startPolling();
+}
+async function clipRank(body, label){
+  $("ranklabel").textContent = "Ranking…"; $("rankbar").classList.add("on");
+  const d = await post("/api/clip/search", body);
+  if (!d) { $("ranklabel").textContent = ""; return; }
+  rank = {label, order: d.ranked.map(x => x[0]), score: new Map(d.ranked)};
+  $("ranklabel").textContent = label + (d.unindexed ? ` · ${d.unindexed} crops not indexed yet` : "");
+  view = "wall"; focus = null; render(); window.scrollTo(0, 0); clipStatus();
+}
+$("vq").onkeydown = e => {
+  if (e.key !== "Enter") return;
+  const q = $("vq").value.trim();
+  if (!q) return clearRank();
+  clipRank({text: q}, `Best matches for "${q}"`);
+};
+$("selLike").onclick = () => {
+  const ids = [...picks]; if (!ids.length) return;
+  clipRank({ids}, `Most like the ${ids.length} selected crop${ids.length > 1 ? "s" : ""}`);
+};
+function clearRank(){ rank = null; $("vq").value = ""; $("ranklabel").textContent = ""; render(); clipStatus(); }
+$("rankClear").onclick = clearRank;
+$("rankTop").onchange = e => { rankN = +e.target.value; render(); };
+clipStatus();
 </script></body></html>
 """
 
@@ -1292,6 +1374,19 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
     cache = {"key": None, "json": "[]", "sources": set()}
     cache_lock = threading.Lock()
 
+    clip_cache = {"key": None, "index": None}
+
+    def clip_index():
+        """The CLIP index, re-read only when its file changes (an index job rewrites it)."""
+        from . import embed
+
+        p = embed.index_path(out_dir)
+        key = p.stat().st_mtime_ns if p.exists() else None
+        with cache_lock:
+            if key != clip_cache["key"] or clip_cache["index"] is None:
+                clip_cache.update(key=key, index=embed.Index.load(out_dir))
+            return clip_cache["index"]
+
     def records_json() -> tuple[str, set[str]]:
         """Manifest as JSON, re-parsed only when manifest.jsonl changes on disk."""
         mp = out_dir / "manifest.jsonl"
@@ -1351,6 +1446,12 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                 return self._json(job.state())
             if path == "/api/filters":
                 return self._json(load_filters(out_dir))
+            if path == "/api/clip":
+                from . import embed
+
+                if not embed.available():
+                    return self._json({"available": False})
+                return self._json(embed.status(out_dir, json.loads(records_json()[0])))
             if path == "/api/exports":
                 from .export import list_exports
 
@@ -1395,6 +1496,28 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                 except ValueError as e:
                     return self._text(str(e), 400)
                 return self._json(d)
+
+            if path == "/api/clip/index":
+                if not job.add("Update image index", "embed", ["embed", str(out_dir)]):
+                    return self._text("The image index is already being updated", 409)
+                return self._json({"queued": 1})
+
+            if path == "/api/clip/search":
+                from . import embed
+
+                if not embed.available():
+                    return self._text("CLIP isn't installed: uv sync --extra clip", 400)
+                body = self._body()
+                idx = clip_index()
+                try:
+                    if body.get("text"):
+                        ranked = idx.rank(embed.encode_text(str(body["text"])))
+                    else:
+                        ranked = idx.similar([str(i) for i in body.get("ids") or []])
+                except (ValueError, RuntimeError) as e:
+                    return self._text(str(e), 400)
+                return self._json({"ranked": [[i, round(sc, 4)] for i, sc in ranked],
+                                   "unindexed": len(json.loads(records_json()[0])) - len(idx.ids)})
 
             if path == "/api/type":
                 from .export import KINDS

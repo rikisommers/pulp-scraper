@@ -63,6 +63,10 @@ def main() -> None:
     pr = sub.add_parser("prune", help="move rejected crops to OUT/_rejected")
     pr.add_argument("out", nargs="?", default="out")
 
+    em = sub.add_parser("embed", help="build the CLIP image index for 'more like this' and image search "
+                                      "(needs: uv sync --extra clip)")
+    em.add_argument("out", nargs="?", default="out")
+
     xp = sub.add_parser("export", help="export reviewed crops as a LoRA training dataset (image + .txt caption)",
                         description="Re-running with the same --name reuses that export's saved settings; "
                                     "any option you pass overrides them.")
@@ -151,6 +155,16 @@ def main() -> None:
             print(f"Upload this zip as input_images: {s['zip']}")
         elif s["count"]:
             print(f"Dataset: {dest / 'dataset'}")
+    elif a.cmd == "embed":
+        from . import embed
+
+        if not embed.available():
+            raise SystemExit("CLIP isn't installed: uv sync --extra clip")
+        try:
+            st = embed.build(Path(a.out))
+        except RuntimeError as e:
+            raise SystemExit(str(e)) from None
+        print(f"Image index: {st['indexed']}/{st['total']} crops ({st['model']})")
     elif a.cmd == "prune":
         from .review import prune
 

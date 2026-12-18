@@ -16,6 +16,10 @@ yolo = [
     "doclayout-yolo>=0.0.3",
     "huggingface_hub>=0.23",
 ]
+clip = [
+    "open-clip-torch>=2.24",
+    "torch>=2.2",
+]
 
 [project.scripts]
 pulpscrape = "pulpscrape.cli:main"
