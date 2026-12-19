@@ -1,6 +1,6 @@
 # Plan: export sets to LoRA training datasets
 
-Status: **phase 1 built** (`pulpscrape export`, see README). **Phase 2 in progress:** Export panel, live preview and style/subject focus built; caption editing not yet. Phases 3–4 not started.
+Status: **phase 1 built** (`pulpscrape export`, see README). **Phase 2 in progress:** Export panel, live preview, style/subject focus, collections, saved filters and CLIP image search built; caption editing not yet. Phases 3–4 not started.
 
 **First target: Flux LoRA on Replicate** (`ostris/flux-dev-lora-trainer`). Phase 1 defaults:
 - preset `replicate`;
@@ -171,6 +171,8 @@ the dataset in place (adds new crops, removes ones that were rejected since).
    - Collections: `set:` tags, Tag/Untag on the selection, export by collection. *(built)*
    - Crop type you can set by hand, `subject:` tags, magazine/decade filters, `!tag` exclusion. *(built)*
    - Filter builder with saved filters, exportable. *(built)*
+   - CLIP image search (local, optional `clip` extra): Find in images, More like these, Select all / Unselect all, delete a tag everywhere. *(built)*
+   - CLIP tag suggestions: ✦ on a tag ranks untagged crops by the tagged examples plus the tag's words; select all, untick misses, tag. *(built)*
 3. **More presets:** a HunyuanVideo preset first (`diffusion-pipe` / `musubi-tuner`: flat image + `.txt`,
    a dataset `.toml`, lower training resolution), then ai-toolkit, OneTrainer and `hf` (including an optional Hub push), plus per-issue balancing.
 4. **Auto-captioning:** an optional extra dependency, plus a review queue for generated captions.

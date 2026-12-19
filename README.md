@@ -111,7 +111,8 @@ uv run pulpscrape embed out     # index every crop: ~3 min for 3,000 on Apple si
 
 - **Find in images** (header box): type a description (`robot with ray gun`, `woman's face`, `crosshatched landscape`) and press Enter.
 - **More like these** (selection bar): ranks everything by similarity to the selected crops. It picks up style as well as subject.
-- Results show best first with a similarity score, limited to the top 50/100/200/500. Every other filter still applies, so **Select all shown**, **Tag** and **Export → Shown now** work on the results. **Clear ranking** returns to the normal view.
+- **Tag suggestions:** click **✦** on a tag in the tag bar, or type the tag in Find in images (`subject:robot`, or `subject:robot = a tin robot` to describe it your way). It shows only crops *without* that tag, ranked by how much they look like the crops already tagged plus the tag's words, and fills the tag box. **Select all**, untick the misses, **Tag**, then ✦ again: each round has more examples, so suggestions get better. `set:` tags use only their examples once they have some.
+- Results show best first with a similarity score, limited to the top 50/100/200/500. Every other filter still applies, so **Select all** (or ⌘A), **Tag** and **Export → Shown now** work on the results. **Clear ranking** returns to the normal view.
 - New crops (after a scrape or a manual crop) aren't searchable until you index again: the bar shows how many are missing, and **Update index** runs it from the page. Only new or changed crops are processed.
 - **Where things live:**
   - The model (OpenCLIP ViT-B/16, LAION-2B, ~570 MB) downloads once into `~/.cache/huggingface`. To keep it elsewhere, e.g. an external drive, create a folder there and set `export PULPSCRAPE_MODEL_DIR=/Volumes/Drive/models` in `~/.zshrc`. If that folder is missing (drive unplugged) it stops with an error rather than downloading again.

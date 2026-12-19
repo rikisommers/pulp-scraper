@@ -107,6 +107,7 @@ PAGE = """<!DOCTYPE html>
  .chip.on{border-color:#8f9bff;background:#3d4380}
  .chip .n{color:#8a8db0}
  .chip .x{color:#9a9ab5;padding-left:2px}.chip .x:hover{color:#fff}
+ .chip .sug{color:#9a9ab5}.chip .sug:hover{color:#ffd76a}
  .card .tags{padding:0 8px 8px;display:flex;flex-wrap:wrap;gap:4px;cursor:default}
  .card .tags input{flex:1;min-width:70px;background:transparent;border:0;border-bottom:1px solid #3a3a44;color:#ddd;font-size:12px;padding:2px 0;outline:none}
  .card .tags input:focus{border-color:#8f9bff}
@@ -170,7 +171,7 @@ PAGE = """<!DOCTYPE html>
  <select class="t" id="decSel" title="Decade (from the year in the issue name)"><option value="all">All decades</option></select>
  <button id="fbToggle" title="Build a filter from rules (type, style, subject, collection, magazine, decade…) and save it">Filters…</button>
  <select class="t" id="fbSaved" title="Show a saved filter"><option value="">Saved filters</option></select>
- <input class="t" id="vq" type="search" placeholder="Find in images: robot with ray gun" title="Search by what's in the picture (CLIP image index). Enter to search." size="24">
+ <input class="t" id="vq" type="search" placeholder="Find in images: robot with ray gun" title="Search by what's in the picture (CLIP image index). Enter to search. Type a tag (subject:robot, optionally = a tin robot) to get crops to add it to; or click ✦ on a tag." size="24">
  <input class="t" id="q" type="search" placeholder="Search tags, issue… !tag excludes" title="Comma separated; every term must match. !term leaves matches out. Tag bar: click includes, Shift-click excludes." size="24">
  <input class="t" id="bulkTags" placeholder="tags, comma separated" size="18">
  <button id="bulkAdd" title="Add these tags to every crop shown">Tag shown</button>
@@ -423,13 +424,14 @@ function renderTagbar(){
   const active = query.split(",").map(t => t.trim());
   const bar = document.getElementById("tagbar");
   // collections first, then the rest by count
-  const chip = ([t, n]) => `<span class="chip${active.includes(t) ? " on" : ""}${active.includes("!" + t) ? " not" : ""}${chipKind(t)}" data-t="${esc(t)}" title="Click: only crops with this tag · Shift-click: hide crops with it">${esc(t)} <span class="n">${n}</span><span class="x" title="Delete this tag from all ${n} crops">×</span></span>`;
+  const chip = ([t, n]) => `<span class="chip${active.includes(t) ? " on" : ""}${active.includes("!" + t) ? " not" : ""}${chipKind(t)}" data-t="${esc(t)}" title="Click: only crops with this tag · Shift-click: hide crops with it">${esc(t)} <span class="n">${n}</span>${clipState?.available ? `<span class="sug" title="Suggest more crops for this tag (CLIP)">✦</span>` : ""}<span class="x" title="Delete this tag from all ${n} crops">×</span></span>`;
   const all = Object.entries(counts).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]));
   // groups: collections, styles, subjects, everything else
   const ns = t => ["set:", "style:", "subject:"].findIndex(p => t.startsWith(p));
   const groups = [0, 1, 2, -1].map(i => all.filter(([t]) => ns(t) === i)).filter(g => g.length);
   bar.innerHTML = groups.map(g => g.map(chip).join("")).join(`<span class="sep"></span>`);
   for (const ch of bar.querySelectorAll(".chip")) ch.onclick = e => toggleQueryTag(ch.dataset.t, e.shiftKey);
+  for (const x of bar.querySelectorAll(".chip .sug")) x.onclick = e => { e.stopPropagation(); suggestTag(x.parentElement.dataset.t); };
   for (const x of bar.querySelectorAll(".chip .x")) x.onclick = e => { e.stopPropagation(); deleteTag(x.parentElement.dataset.t); };
   if (typeof xCollections === "function") xCollections();
 }
@@ -1067,6 +1069,7 @@ async function clipStatus(){
     : `Image index: all ${clipState.total} crops`;
   $("clipIndex")?.addEventListener("click", clipIndex);
   $("rankbar").classList.toggle("on", !!rank || clipState.missing > 0);
+  renderTagbar();
 }
 async function clipIndex(){
   if (!await post("/api/clip/index", {})) return;
@@ -1076,6 +1079,11 @@ async function clipRank(body, label){
   $("ranklabel").textContent = "Ranking…"; $("rankbar").classList.add("on");
   const d = await post("/api/clip/search", body);
   if (!d) { $("ranklabel").textContent = ""; return; }
+  if (body.tag) {
+    label = `Suggestions for ${body.tag}: crops without it, ranked by ` +
+      [d.examples ? `the ${d.examples} already tagged` : "", d.prompt ? `"${d.prompt}"` : ""].filter(Boolean).join(" + ");
+    $("selTags").value = body.tag;
+  }
   rank = {label, order: d.ranked.map(x => x[0]), score: new Map(d.ranked)};
   $("ranklabel").textContent = label + (d.unindexed ? ` · ${d.unindexed} crops not indexed yet` : "");
   view = "wall"; focus = null; render(); window.scrollTo(0, 0); clipStatus();
@@ -1084,12 +1092,16 @@ $("vq").onkeydown = e => {
   if (e.key !== "Enter") return;
   const q = $("vq").value.trim();
   if (!q) return clearRank();
+  // "subject:robot" or "subject:robot = a tin robot": suggest crops for that tag
+  const m = q.match(/^((?:set|style|subject):[^=]+?) *(?:= *(.*))?$/i);
+  if (m) return clipRank({tag: m[1].toLowerCase(), text: m[2] || ""});
   clipRank({text: q}, `Best matches for "${q}"`);
 };
 $("selLike").onclick = () => {
   const ids = [...picks]; if (!ids.length) return;
   clipRank({ids}, `Most like the ${ids.length} selected crop${ids.length > 1 ? "s" : ""}`);
 };
+function suggestTag(t){ $("vq").value = t; clipRank({tag: t}); }
 function clearRank(){ rank = null; $("vq").value = ""; $("ranklabel").textContent = ""; render(); clipStatus(); }
 $("rankClear").onclick = clearRank;
 $("rankTop").onchange = e => { rankN = +e.target.value; render(); };
@@ -1521,6 +1533,11 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
                 body = self._body()
                 idx = clip_index()
                 try:
+                    if body.get("tag"):
+                        d = embed.suggest(idx, Manifest(out_dir).records, str(body["tag"]), str(body.get("text") or ""))
+                        return self._json({"ranked": [[i, round(sc, 4)] for i, sc in d["ranked"]],
+                                           "examples": d["examples"], "prompt": d["prompt"],
+                                           "unindexed": len(json.loads(records_json()[0])) - len(idx.ids)})
                     if body.get("text"):
                         ranked = idx.rank(embed.encode_text(str(body["text"])))
                     else:

@@ -186,6 +186,33 @@ def build(out_dir: Path, log=print) -> dict:
     return status(out_dir, records)
 
 
+def tag_prompt(tag: str) -> str:
+    """A text prompt made from a tag: subject:robot -> "a picture of robot"."""
+    word = tag.split(":", 1)[1] if ":" in tag else tag
+    word = word.replace("_", " ").replace("-", " ").strip()
+    return f"an illustration in {word} style" if tag.startswith("style:") else f"a picture of {word}"
+
+
+def suggest(idx: Index, records: list[dict], tag: str, text: str = "") -> dict:
+    """Rank crops that don't have `tag` by how well they fit it.
+
+    The query is the mean of the crops already tagged (the more you tag, the better it gets)
+    plus a text prompt: the one given, or one made from the tag's words. set: tags use only
+    their tagged crops once they have some."""
+    have = {r["id"] for r in records if tag in (r.get("tags") or [])}
+    rows = [idx.row[i] for i in have if i in idx.row]
+    parts = []
+    if rows:
+        v = idx.vecs[rows].astype(np.float32).mean(axis=0)
+        parts.append(v / (np.linalg.norm(v) or 1))
+    if not text and (not rows or not tag.startswith("set:")):
+        text = tag_prompt(tag)  # set: names are labels, not descriptions: use the words only if nothing is tagged yet
+    if text:
+        parts.append(encode_text(text))
+    ranked = idx.rank(np.sum(parts, axis=0), {r["id"] for r in records} - have)
+    return {"ranked": ranked, "examples": len(rows), "prompt": text}
+
+
 def encode_text(text: str) -> np.ndarray:
     import torch
 
