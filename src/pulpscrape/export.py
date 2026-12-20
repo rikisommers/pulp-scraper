@@ -226,7 +226,7 @@ def _prepare(dest: Path) -> None:
     """Only ever wipe a folder this tool created (it holds export.json) or an empty one."""
     if dest.exists() and any(dest.iterdir()) and not (dest / SETTINGS_FILE).exists():
         raise SystemExit(f"{dest} exists and isn't a pulpscrape export; pick another --name or --dest")
-    for p in (dest / "dataset", dest / f"{dest.name}.zip"):
+    for p in (dest / "dataset", dest / f"{dest.name}.zip", dest / f"{dest.name}.zip.part"):
         if p.is_dir():
             shutil.rmtree(p)
         elif p.exists():
@@ -301,6 +301,7 @@ def list_exports(exports_dir: Path) -> list[dict]:
             continue
         out.append({"name": d["settings"].get("name", f.parent.name), "settings": d["settings"],
                     "count": d.get("count"), "updated": d.get("updated"), "zip": d.get("zip"),
+                    "incomplete": bool(d.get("incomplete")),
                     "dir": str(f.parent)})
     return sorted(out, key=lambda e: e["updated"] or "", reverse=True)
 
@@ -316,10 +317,15 @@ def run(out_dir: Path, opt: ExportOptions, dest: Path, log=print) -> dict:
         raise SystemExit(str(e)) from None
 
     _prepare(dest)
-    # mark the folder as ours straight away, so an interrupted first run can be re-run under the same name
+    # mark the folder as ours and unfinished straight away: a stopped or interrupted run leaves it flagged
+    # (and re-runnable under the same name) until a run completes and rewrites the file
     marker = dest / SETTINGS_FILE
-    if not marker.exists():
-        marker.write_text(json.dumps({"settings": asdict(opt), "count": 0, "incomplete": True}, indent=2))
+    try:
+        prev = json.loads(marker.read_text()) if marker.exists() else {}
+    except (OSError, ValueError):
+        prev = {}
+    marker.write_text(json.dumps({**prev, "settings": prev.get("settings", asdict(opt)), "count": 0, "zip": None,
+                                  "incomplete": True}, indent=2))
     data = dest / "dataset"
     if opt.preset == "kohya":
         n_guess = max(1, len(picked))
@@ -372,9 +378,11 @@ def run(out_dir: Path, opt: ExportOptions, dest: Path, log=print) -> dict:
     zip_path = None
     if opt.preset == "replicate" and items:
         zip_path = dest / f"{dest.name}.zip"
-        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+        part = zip_path.with_suffix(".zip.part")  # never leave a half-written zip that looks uploadable
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
             for f in sorted(data.iterdir()):
                 z.write(f, f.name)  # flat: the trainer pairs a.png with a.txt
+        part.replace(zip_path)
 
     level, msg = size_verdict(len(items), opt.target)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")

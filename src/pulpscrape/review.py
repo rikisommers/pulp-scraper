@@ -68,7 +68,7 @@ PAGE = """<!DOCTYPE html>
  #fb .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
  #fb select,#fb input[type=text]{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px}
  #fb .hint{color:#888;font-size:12px}
- #fb button.danger{background:#5a1f22;border-color:#e5484d}
+ #fb button.danger,#export button.danger{background:#5a1f22;border-color:#e5484d}
  .fbrow{display:flex;gap:6px;align-items:center;margin-bottom:6px}
  .fbrow .f{width:120px}.fbrow .o{width:130px}.fbrow .v{min-width:220px}
  #fbRows:empty::after{content:"No rules: everything passes. Add a rule, e.g. Style is crosshatch.";color:#666;font-size:13px;display:block;margin-bottom:8px}
@@ -225,6 +225,14 @@ PAGE = """<!DOCTYPE html>
 </section>
 <section id="export">
  <div class="row">
+  <label>Crops <select id="xscope">
+   <option value="all">All accepted art</option><option value="shown">Shown now</option><option value="selected">Selected</option>
+   <optgroup label="Collections" id="xsets"></optgroup>
+   <optgroup label="Saved filters" id="xfilters"></optgroup>
+  </select></label>
+  <span id="xfrom" class="hint"></span>
+ </div>
+ <div class="row">
   <label>Name <input type="text" id="xname" list="xnames" placeholder="e.g. astounding37" size="16"></label>
   <datalist id="xnames"></datalist>
   <label>Trains <select id="xfocus"><option value="style">a style</option><option value="subject">a subject</option></select></label>
@@ -233,11 +241,6 @@ PAGE = """<!DOCTYPE html>
   <label>Style phrase <input type="text" id="xstyle" placeholder="e.g. pulp magazine (optional)" size="22"></label>
  </div>
  <div class="row">
-  <label>Crops <select id="xscope">
-   <option value="all">All accepted art</option><option value="shown">Shown now</option><option value="selected">Selected</option>
-   <optgroup label="Collections" id="xsets"></optgroup>
-   <optgroup label="Saved filters" id="xfilters"></optgroup>
-  </select></label>
   <label>Format <select id="xpreset">
    <option value="replicate">Replicate Flux (zip)</option><option value="flat">Plain folder</option><option value="kohya">kohya_ss</option>
   </select></label>
@@ -245,7 +248,7 @@ PAGE = """<!DOCTYPE html>
    <option value="natural">Sentence (Flux)</option><option value="tags">Tag list</option><option value="none">None (trainer autocaptions)</option>
   </select></label>
   <label>Min side <select id="xmin"><option>1024</option><option>768</option><option>512</option></select></label>
-  <button id="xrun">Export</button>
+  <button id="xrun">Export</button><button id="xstop" class="danger" style="display:none" title="Stop the export; the folder is left unfinished until you export again">Stop export</button>
  </div>
  <div class="hint" id="xhint"></div>
  <div id="xsum"></div>
@@ -275,6 +278,7 @@ PAGE = """<!DOCTYPE html>
   <option value="">Set type…</option><option value="illustration">Image</option><option value="title">Text</option><option value="mixed">Text + image</option>
   <option value="logo">Logo</option><option value="dropcap">Drop cap</option><option value="ornament">Ornament</option><option value="auto">Detector's guess</option>
  </select>
+ <button id="selExport" title="Export the selected crops as a LoRA training set">Export…</button>
  <button id="selLike" title="Rank every crop by how much it looks like the selected ones">More like these</button>
  <button id="selAll" title="Select every crop shown">Select all shown</button>
  <button id="selClear" title="Unselect everything (Esc or ⇧⌘A)">Unselect all</button>
@@ -364,6 +368,8 @@ function fbOk(r){
   return fb.match === "any" ? rules.some(hit) : rules.every(hit);
 }
 // CLIP ranking: when active, only the best-scoring N of the otherwise-shown crops are shown, in score order
+let xJobs = [];  // export jobs queued or running, from poll()
+let clipState = null;  // CLIP index status from /api/clip; declared early because the first render reads it
 let rank = null, rankTop = new Set(), rankN = 100;  // rank: {label, order: [ids best first], score: Map}
 const shownBase = r => (!focus || r.source === focus) && !(hideDone && done.has(r.source)) && (filter==="all"||r.status===filter) && (kind==="all"||kindOf(r)===kind) && (mag==="all"||magOf(r.pdf)===mag) && (dec==="all"||decOf(r.pdf)===dec) && matches(r) && fbOk(r);
 const shown = r => shownBase(r) && (!rank || rankTop.has(r.id));
@@ -818,6 +824,8 @@ async function poll(){
   $("log").textContent = d.log; $("log").scrollTop = $("log").scrollHeight;
   if (d.items.some(i => i.name.startsWith("Export "))) { $("xlog").textContent = d.log; $("xlog").scrollTop = $("xlog").scrollHeight; }
   $("stop").disabled = !d.busy; $("prune").disabled = d.busy;
+  xJobs = d.items.filter(i => i.name.startsWith("Export ") && ["queued", "running"].includes(i.state));
+  $("xstop").style.display = xJobs.length ? "" : "none"; $("xrun").disabled = xJobs.some(i => i.state === "running");
   const q = d.items, cur = q.find(i => i.state === "running");
   const left = q.filter(i => i.state === "queued").length;
   $("jobstate").textContent = cur ? `Running ${cur.name}${left ? ` · ${left} more queued` : ""}` : "";
@@ -825,8 +833,9 @@ async function poll(){
   for (const i of q) {
     const row = document.createElement("div"); row.className = "s-" + i.state;
     row.innerHTML = `<span>${icon[i.state]}</span><span class="nm" title="${esc(i.name)}">${esc(i.name)}</span>` +
-      (i.state === "queued" ? `<button title="Remove from queue">×</button>` : i.state === "failed" ? `<span>exit ${i.returncode}</span>` : "");
-    row.querySelector("button")?.addEventListener("click", () => post("/api/queue/remove", {id: i.id}).then(poll));
+      (i.state === "queued" ? `<button title="Remove from queue">×</button>` : i.state === "running" ? `<button title="Stop this job (the rest of the queue carries on)">■</button>`
+        : i.state === "failed" ? `<span>exit ${i.returncode}</span>` : "");
+    row.querySelector("button")?.addEventListener("click", () => post("/api/queue/cancel", {id: i.id}).then(poll));
     ql.append(row);
   }
   // pull in new crops each time an issue finishes, not just at the end
@@ -861,7 +870,7 @@ if (!recs.length) { $("scrape").classList.add("open"); loadSources(); }
 
 // ---- export panel: LoRA training set from reviewed crops
 const xFields = ["xname", "xfocus", "xtrig", "xsubj", "xstyle", "xscope", "xpreset", "xcap", "xmin"];
-let xTimer = null, xExports = [];
+let xTimer = null, xExports = [], xSeq = 0;
 const xOpen = () => $("export").classList.contains("open");
 function xBody(){
   const v = $("xscope").value || "all", collection = v.startsWith("set:") ? v : "";
@@ -882,14 +891,16 @@ function xHint(){
 function xSchedule(){  // may run during the first render, before the consts below exist
   if (document.getElementById("export").classList.contains("open")) { clearTimeout(xTimer); xTimer = setTimeout(xPreview, 250); } }
 async function xPreview(){
-  const body = xBody();
+  xFrom();
+  const body = xBody(), seq = ++xSeq;  // only the latest preview may draw: an older, slower one can finish last
   if ((body.scope === "selected" || body.scope === "shown") && !body.ids.length) {
     $("xsum").innerHTML = `<span class="error">Nothing ${body.scope === "selected" ? "selected" : "shown"}.</span>`;
     $("xsamples").innerHTML = ""; return;
   }
   const res = await fetch("/api/export/preview", {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify(body)});
-  if (!res.ok) { $("xsum").innerHTML = `<span class="error">${esc(await res.text())}</span>`; return; }
-  const d = await res.json();
+  const d = res.ok ? await res.json() : await res.text();
+  if (seq !== xSeq) return;
+  if (!res.ok) { $("xsum").innerHTML = `<span class="error">${esc(d)}</span>`; return; }
   const notes = [];
   if (d.below_min_side) notes.push(`${d.below_min_side} under ${body.min_side}px (kept, softer detail)`);
   if (d.too_small) notes.push(`${d.too_small} too small, skipped`);
@@ -912,7 +923,7 @@ function xCollections(){
 }
 async function xLoadExports(){
   xExports = await (await fetch("/api/exports")).json();
-  $("xnames").innerHTML = xExports.map(e => `<option value="${esc(e.name)}">${e.count} images · ${esc((e.updated || "").slice(0, 10))}</option>`).join("");
+  $("xnames").innerHTML = xExports.map(e => `<option value="${esc(e.name)}">${e.incomplete ? "unfinished, export again" : `${e.count} images · ${esc((e.updated || "").slice(0, 10))}`}</option>`).join("");
 }
 function xApply(st){
   $("xtrig").value = st.trigger || ""; $("xstyle").value = st.style || ""; $("xfocus").value = st.focus || "style";
@@ -922,9 +933,40 @@ function xApply(st){
   if (set && [...$("xscope").options].some(o => o.value === set)) $("xscope").value = set;
   if (st.filter && [...$("xscope").options].some(o => o.value === "filter:" + st.filter)) $("xscope").value = "filter:" + st.filter;
 }
-$("exportToggle").onclick = () => {
-  $("export").classList.toggle("open");
-  if (xOpen()) { xLoadExports(); xHint(); xPreview(); }
+// what the panel exports follows what you're looking at: the selection, a collection you clicked, or the filtered view
+function xAutoScope(){
+  const terms = query.split(",").map(t => t.trim()).filter(Boolean);
+  const narrowed = recs.some(r => !shown(r));
+  let v = "all";
+  if (picks.size) v = "selected";
+  // a clicked collection chip: export the collection itself (re-read each run), if the screen shows exactly it
+  else if (terms.length === 1 && terms[0].startsWith("set:") && !rank
+           && recs.every(r => shown(r) === (r.tags || []).includes(terms[0]))
+           && [...$("xscope").options].some(o => o.value === terms[0])) v = terms[0];
+  else if (narrowed) v = "shown";
+  $("xscope").value = v;
+  if (v.startsWith("set:") && !$("xname").value.trim()) $("xname").value = v.slice(4);
+  store.set("export", Object.fromEntries(xFields.map(f => [f, $(f).value])));
+}
+function xFrom(){
+  const sel = $("xscope"), v = sel.value, n = recs.filter(shown).length;
+  sel.querySelector('option[value="selected"]').textContent = `Selected (${picks.size})`;
+  sel.querySelector('option[value="shown"]').textContent = `Shown now (${n})`;
+  $("xfrom").textContent = v === "selected" ? `the ${picks.size} crops you selected`
+    : v === "shown" ? `the ${n} crops on screen now`
+    : v.startsWith("set:") ? `every crop tagged ${v}, re-read on each export`
+    : v.startsWith("filter:") ? `crops matching the saved filter "${v.slice(7)}", re-read on each export`
+    : "every accepted image crop";
+}
+function xOpenPanel(){
+  if (!xOpen()) $("export").classList.add("open");
+  xLoadExports(); xAutoScope(); xHint(); xPreview(); $("export").scrollIntoView({block: "nearest"});
+}
+$("exportToggle").onclick = () => xOpen() ? $("export").classList.remove("open") : xOpenPanel();
+$("selExport").onclick = xOpenPanel;
+$("xstop").onclick = async () => {
+  for (const i of xJobs) await post("/api/queue/cancel", {id: i.id});
+  poll();
 };
 for (const id of xFields) $(id).addEventListener(id === "xname" ? "change" : "input", () => {
   if (id === "xname") { const e = xExports.find(e => e.name === $("xname").value.trim()); if (e) xApply(e.settings); }
@@ -1056,7 +1098,6 @@ $("fbDelete").onclick = async () => {
 fetch("/api/filters").then(r => r.json()).then(d => { fbSaved = d; fbBadge(); xFilters(); });
 
 // ---- CLIP: more like these / search in images
-let clipState = null;
 async function clipStatus(){
   clipState = await (await fetch("/api/clip")).json();
   const n = $("clipnote");
@@ -1144,6 +1185,15 @@ class JobQueue:
         with self.cond:
             self.items = [i for i in self.items if i["state"] in ("queued", "running")]
 
+    def cancel(self, item_id: int) -> None:
+        """Cancel one job: drop it if queued, stop it if running. The rest of the queue carries on."""
+        with self.cond:
+            self.items = [i for i in self.items if not (i["id"] == item_id and i["state"] == "queued")]
+            cur = next((i for i in self.items if i["id"] == item_id and i["state"] == "running"), None)
+            if cur and self.proc and self.proc.poll() is None:
+                self._halt = True
+                self.proc.terminate()
+
     def stop(self) -> None:
         """Cancel the running job and drop everything queued."""
         with self.cond:
@@ -1169,6 +1219,8 @@ class JobQueue:
             with self.cond:
                 item["returncode"] = rc
                 item["state"] = "stopped" if self._halt else ("done" if rc == 0 else "failed")
+                if self._halt:
+                    self._log_line(f"Stopped: {item['name']}")
                 self._log_line("")
 
     def _log_line(self, text: str) -> None:
@@ -1683,6 +1735,10 @@ def serve(out_dir: Path, port: int = 8765, src_dir: Path = Path("samples")) -> N
 
             if path == "/api/queue/remove":
                 job.remove(int(self._body().get("id", 0)))
+                return self._json({})
+
+            if path == "/api/queue/cancel":
+                job.cancel(int(self._body().get("id", 0)))
                 return self._json({})
 
             if path == "/api/queue/clear":
