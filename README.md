@@ -87,7 +87,13 @@ out/
   - `style:lineart`, `style:crosshatch`: the look.
   - `subject:robot`, `subject:face`: what's shown. Plain tags without a prefix count as subjects too.
   - `set:robots`: a collection.
-  - The tag bar groups them in that order: collections, styles, subjects, then the rest.
+  - `archive:text`, `archive:faded`: archived, with the reason (see below).
+  - The tag bar groups them in that order: collections, styles, subjects, the rest, then archive reasons.
+- **Archive** (keep a crop but get it out of the way): select crops and pick a reason from **Archive…** in the selection bar, or in the gallery (**Z**). Reasons: printed text, faded / low contrast, yellow paper, halftone / moiré / folds, cut-off crop, duplicate, too small. **Unarchive** removes them.
+  - Archived crops stay in `manifest.jsonl` (as `archive:<reason>` tags) but are hidden from every view, and **never exported or captioned**, whatever the export scope.
+  - The **Archived: hidden / shown / only** button in the header switches what you see. Clicking an `archive:` chip in the tag bar, or a filter rule *Archived as … is …*, shows those crops even while archived ones are hidden.
+  - Fix and bring back: crop out the problem (C), then **Unarchive**.
+- **Size** (for training sets): each card shows the crop's width × height, coloured by its short side: green ≥ 1024 (good), amber 768–1023 (fair), red < 768 (small). Search `size:small`, `size:fair` or `size:good`, or use the filter builder's **Size** field. Example: `set:virgil-v2, size:small`, then **Select all** → **Archive… → Too small**.
 - **Filtering:**
   - Click a tag chip to show only crops with it; **Shift-click** to hide crops with it.
   - In the search box, `!tag` excludes. Terms are comma separated and all must match, e.g. `subject:robot, !style:halftone`.

@@ -32,6 +32,12 @@ FOCUSES = ("style", "subject")
 STYLE_PREFIX = "style:"  # tags like style:halftone describe the look; every other tag describes content
 SUBJECT_PREFIX = "subject:"  # subject:robot reads as "robot"; unprefixed tags are content too
 SET_PREFIX = "set:"  # collection tags (set:robots) group crops across issues; never captioned
+ARCHIVE_PREFIX = "archive:"  # archive:text, archive:faded…: kept in the manifest, never exported or captioned
+ARCHIVE_REASONS = ("text", "faded", "yellow", "halftone", "cutoff", "duplicate", "lowres")
+
+
+def is_archived(r: dict) -> bool:
+    return any(t.startswith(ARCHIVE_PREFIX) for t in r.get("tags", []))
 SETTINGS_FILE = "export.json"
 
 
@@ -100,6 +106,7 @@ def size_verdict(n: int, target: tuple[int, int]) -> tuple[str, str]:
 
 
 def select(records: list[dict], opt: ExportOptions, flt: dict | None = None, aliases: dict | None = None) -> list[dict]:
+    records = [r for r in records if not is_archived(r)]
     if opt.ids:
         want = set(opt.ids)
         return [r for r in records if r["id"] in want]
@@ -159,10 +166,10 @@ def _join(words: list[str]) -> str:
 
 def split_tags(tags: list[str]) -> tuple[list[str], list[str]]:
     """(content words, style words) from a crop's tags: style:halftone -> "halftone",
-    subject:robot -> "robot", set: tags dropped."""
+    subject:robot -> "robot", set: and archive: tags dropped."""
     content, style = [], []
     for t in tags:
-        if t.startswith(SET_PREFIX):
+        if t.startswith((SET_PREFIX, ARCHIVE_PREFIX)):
             continue
         if t.startswith(STYLE_PREFIX):
             if w := t[len(STYLE_PREFIX):].strip():

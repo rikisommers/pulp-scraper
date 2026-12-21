@@ -3,7 +3,7 @@
 A filter is {"match": "all" | "any", "rules": [{"field", "op", "value"}, ...]}.
 The review page evaluates the same rules in JavaScript; keep the two in step.
 
-Fields: type, style, subject, collection, tag, magazine, decade, status, issue.
+Fields: type, style, subject, collection, archive, size, tag, magazine, decade, status, issue.
 Ops: "is" / "not" ("issue" means the issue name contains the value).
 """
 
@@ -13,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-FIELDS = ("type", "style", "subject", "collection", "tag", "magazine", "decade", "status", "issue")
+FIELDS = ("type", "style", "subject", "collection", "archive", "size", "tag", "magazine", "decade", "status", "issue")
 OPS = ("is", "not")
 
 # cut the issue name at the first year, volume, number, month or digit: what's before it is the magazine
@@ -100,6 +100,13 @@ def get_filter(out_dir: Path, name: str) -> dict:
     return clean(d[name])
 
 
+def size_of(r: dict) -> str:
+    """Training size class from the crop box: short side >= 1024 good, 768-1023 fair, below that small."""
+    x0, y0, x1, y1 = r.get("bbox") or (0, 0, 0, 0)
+    s = min(x1 - x0, y1 - y0)
+    return "good" if s >= 1024 else "fair" if s >= 768 else "small"
+
+
 def _test(r: dict, field: str, value: str, aliases: dict) -> bool:
     from .export import kind_of  # late: export imports this module
 
@@ -113,6 +120,10 @@ def _test(r: dict, field: str, value: str, aliases: dict) -> bool:
         return v in tags or "subject:" + v in tags
     if field == "collection":
         return "set:" + v in tags
+    if field == "archive":
+        return "archive:" + v in tags
+    if field == "size":
+        return size_of(r) == v
     if field == "tag":
         return v in tags
     if field == "magazine":

@@ -95,6 +95,10 @@ PAGE = """<!DOCTYPE html>
  .chip.not{border-color:#e5484d;background:#4a1f24;text-decoration:line-through}
  select.t{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px;max-width:200px}
  .chip.set{background:#1f4038;color:#a8f0d6}
+ .sz.small{color:#ff8a8a}.sz.fair{color:#f3c96a}.sz.good{color:#7fd39b}
+ .chip.archive{background:#3a2626;color:#e8b0b0}
+ .card.archived img{opacity:.45}
+ #lb select.arch{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px}
  #tagbar .sep{width:1px;align-self:stretch;background:#333;margin:0 4px}
  #selbar select{background:#2a2a31;color:#ddd;border:1px solid #444;border-radius:6px;padding:6px 8px}
  .chip.subject{background:#243a4a;color:#a8d8f3}
@@ -165,6 +169,7 @@ PAGE = """<!DOCTYPE html>
  <span style="width:12px"></span>
  <button data-k="all" class="on">Any type</button><button data-k="illustration">Image</button><button data-k="title">Text</button><button data-k="mixed">Text + image</button><button data-k="logo">Logo</button><button data-k="dropcap">Drop cap</button><button data-k="ornament">Ornament</button>
  <button id="hideDone" title="Hide issues marked done">Hide done</button>
+ <button id="archMode" title="Archived crops (archive: tags) stay in the manifest but are hidden from views and never exported. Click: hidden → shown → only archived">Archived: hidden</button>
  <button id="acceptAll">Accept all pending shown</button>
  <span style="width:12px"></span>
  <select class="t" id="magSel" title="Magazine (from the issue name; rename codes in OUT/magazines.json)"><option value="all">All magazines</option></select>
@@ -278,6 +283,7 @@ PAGE = """<!DOCTYPE html>
   <option value="">Set type…</option><option value="illustration">Image</option><option value="title">Text</option><option value="mixed">Text + image</option>
   <option value="logo">Logo</option><option value="dropcap">Drop cap</option><option value="ornament">Ornament</option><option value="auto">Detector's guess</option>
  </select>
+ <select id="selArchive" title="Archive the selected crops with a reason: kept in the manifest, hidden from views, never exported"><option value="">Archive…</option><option value="text">Printed text</option><option value="faded">Faded / low contrast</option><option value="yellow">Yellow paper</option><option value="halftone">Halftone / moiré / folds</option><option value="cutoff">Cut-off crop</option><option value="duplicate">Duplicate</option><option value="lowres">Too small</option><option value="-">Unarchive</option></select>
  <button id="selExport" title="Export the selected crops as a LoRA training set">Export…</button>
  <button id="selLike" title="Rank every crop by how much it looks like the selected ones">More like these</button>
  <button id="selAll" title="Select every crop shown">Select all shown</button>
@@ -288,9 +294,10 @@ PAGE = """<!DOCTYPE html>
  <div class="wrap">
   <div class="top">
    <span class="pos"></span>
-   <span class="hint">← → navigate · A accept · X reject · P pending · Space cycle · T tag · C crop · Del delete · Esc close</span>
+   <span class="hint">← → navigate · A accept · X reject · P pending · Space cycle · T tag · Z archive · C crop · Del delete · Esc close</span>
    <span class="hint crophint">Drag over the image to select what to keep · Enter save · Esc cancel</span>
    <button data-s="accepted">Accept</button><button data-s="rejected">Reject</button><button data-s="pending">Pending</button>
+   <select class="arch" title="Archive this crop with a reason (Z), then go to the next"><option value="">Archive…</option><option value="text">Printed text</option><option value="faded">Faded / low contrast</option><option value="yellow">Yellow paper</option><option value="halftone">Halftone / moiré / folds</option><option value="cutoff">Cut-off crop</option><option value="duplicate">Duplicate</option><option value="lowres">Too small</option><option value="-">Unarchive</option></select>
    <button class="cropbtn" title="Trim this crop (C)">Crop</button>
    <button class="cropsave">Save crop</button><button class="cropreset" title="Undo all manual crops">Restore original</button><button class="cropcancel">Cancel</button>
    <button class="close" title="Close (Esc)">✕</button>
@@ -317,7 +324,7 @@ const normTags = str => str.split(",").map(t => t.trim().toLowerCase().replace(/
 // a term starting with ! must not match
 function matches(r){
   if (!query) return true;
-  const tags = r.tags || [], hay = `${r.pdf} ${r.label} p${r.page}`.toLowerCase();
+  const tags = r.tags || [], hay = `${r.pdf} ${r.label} p${r.page} size:${sizeOf(r)}`.toLowerCase();
   return query.split(",").map(t => t.trim()).filter(Boolean).every(t => {
     const neg = t.startsWith("!"), w = neg ? t.slice(1).trim() : t;
     if (!w) return true;
@@ -344,6 +351,18 @@ function decOf(pdf){
   return y ? Math.floor(+y[1] / 10) * 10 + "s" : "Unknown";
 }
 let mag = "all", dec = "all";
+// archive: tags mark crops kept in the manifest but out of the way: hidden unless asked for, never exported
+// training size from the crop box (kept in step with manual crops): short side >= 1024 good, 768-1023 fair, below small
+const SIZE_NAMES = {small: "small (<768)", fair: "fair (768–1023)", good: "good (≥1024)"};
+const cropWH = r => { const b = r.bbox || [0, 0, 0, 0]; return [b[2] - b[0], b[3] - b[1]]; };
+const sizeOf = r => { const s = Math.min(...cropWH(r)); return s >= 1024 ? "good" : s >= 768 ? "fair" : "small"; };
+const isArchived = r => (r.tags || []).some(t => t.startsWith("archive:"));
+const ARCH_MODES = ["hidden", "shown", "only"];
+let archMode = store.get("archMode", "hidden");
+// clicking an archive: chip (or a filter rule on it) shows those crops even while archived ones are hidden
+const asksArchived = () => query.split(",").some(t => t.trim().startsWith("archive:")) ||
+  fb.rules.some(x => x.value && x.op === "is" && (x.field === "archive" || (x.field === "tag" && x.value.startsWith("archive:"))));
+const archOk = r => archMode === "shown" || (archMode === "only" ? isArchived(r) : !isArchived(r) || asksArchived());
 // filter builder state; filters.py evaluates the same rules for exports, keep the two in step
 let fb = store.get("fb", {match: "all", rules: []}), fbActive = store.get("fbName", "");
 function fbTest(r, f, v){
@@ -353,6 +372,8 @@ function fbTest(r, f, v){
     case "style": return tags.includes("style:" + lv);
     case "subject": return tags.includes(lv) || tags.includes("subject:" + lv);
     case "collection": return tags.includes("set:" + lv);
+    case "archive": return tags.includes("archive:" + lv);
+    case "size": return sizeOf(r) === v;
     case "tag": return tags.includes(lv);
     case "magazine": return magOf(r.pdf) === v;
     case "decade": return decOf(r.pdf) === v;
@@ -371,7 +392,7 @@ function fbOk(r){
 let xJobs = [];  // export jobs queued or running, from poll()
 let clipState = null;  // CLIP index status from /api/clip; declared early because the first render reads it
 let rank = null, rankTop = new Set(), rankN = 100;  // rank: {label, order: [ids best first], score: Map}
-const shownBase = r => (!focus || r.source === focus) && !(hideDone && done.has(r.source)) && (filter==="all"||r.status===filter) && (kind==="all"||kindOf(r)===kind) && (mag==="all"||magOf(r.pdf)===mag) && (dec==="all"||decOf(r.pdf)===dec) && matches(r) && fbOk(r);
+const shownBase = r => (!focus || r.source === focus) && !(hideDone && done.has(r.source)) && (filter==="all"||r.status===filter) && (kind==="all"||kindOf(r)===kind) && (mag==="all"||magOf(r.pdf)===mag) && (dec==="all"||decOf(r.pdf)===dec) && archOk(r) && matches(r) && fbOk(r);
 const shown = r => shownBase(r) && (!rank || rankTop.has(r.id));
 function computeRankTop(){
   rankTop = new Set();
@@ -398,9 +419,9 @@ const kindOf = r => KIND_NAMES[r.type] ? r.type : r.label === "dropcap" ? "dropc
 const next = {pending:"rejected", rejected:"accepted", accepted:"pending"};
 
 function card(r, inLb){
-  const c = document.createElement("div"); c.className = "card " + r.status;
+  const c = document.createElement("div"); c.className = "card " + r.status + (isArchived(r) ? " archived" : "");
   c.innerHTML = `${inLb ? "" : `<input type="checkbox" class="pick" title="Select (Shift-click: select a range)"${picks.has(r.id) ? " checked" : ""}>`}<button class="del" title="Delete this image from the output folder (Shift-click: no confirm)">🗑</button><img loading="lazy"${inLb ? "" : ` class="zoom" title="Open in gallery"`} src="${inLb ? imgUrl(r) : thumbUrl(r)}" ${inLb ? "" : `onerror="this.onerror=null;this.src='${imgUrl(r)}'"`}>
-    <div class="m" title="Click: pending -> rejected -> accepted"><span>p${r.page} · ${esc(KIND_NAMES[kindOf(r)] || r.label)}${r.label === "cover" ? " · cover" : ""}${r.type ? " ✎" : ""}</span><span>${esc(r.detector)} ${r.score}</span></div>
+    <div class="m" title="Click: pending -> rejected -> accepted"><span>p${r.page} · ${esc(KIND_NAMES[kindOf(r)] || r.label)}${r.label === "cover" ? " · cover" : ""}${r.type ? " ✎" : ""}</span><span class="sz ${sizeOf(r)}" title="Short side ${Math.min(...cropWH(r))}px: ${SIZE_NAMES[sizeOf(r)]}. Training wants ≥1024, 768 at least. Search size:small / size:fair / size:good">${cropWH(r).join("×")}</span></div>
     <div class="tags">${(r.tags||[]).map(t => `<span class="chip${chipKind(t)}" data-t="${esc(t)}">${esc(t)}<span class="x" title="Remove tag">×</span></span>`).join("")}
       <input placeholder="+ tag" title="Enter to add; commas for several"></div>`;
   c.querySelector(".del").onclick = e => { e.stopPropagation(); deleteImages([r], e.shiftKey); };
@@ -433,18 +454,18 @@ function renderTagbar(){
   const chip = ([t, n]) => `<span class="chip${active.includes(t) ? " on" : ""}${active.includes("!" + t) ? " not" : ""}${chipKind(t)}" data-t="${esc(t)}" title="Click: only crops with this tag · Shift-click: hide crops with it">${esc(t)} <span class="n">${n}</span>${clipState?.available ? `<span class="sug" title="Suggest more crops for this tag (CLIP)">✦</span>` : ""}<span class="x" title="Delete this tag from all ${n} crops">×</span></span>`;
   const all = Object.entries(counts).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]));
   // groups: collections, styles, subjects, everything else
-  const ns = t => ["set:", "style:", "subject:"].findIndex(p => t.startsWith(p));
-  const groups = [0, 1, 2, -1].map(i => all.filter(([t]) => ns(t) === i)).filter(g => g.length);
+  const ns = t => ["set:", "style:", "subject:", "archive:"].findIndex(p => t.startsWith(p));
+  const groups = [0, 1, 2, -1, 3].map(i => all.filter(([t]) => ns(t) === i)).filter(g => g.length);
   bar.innerHTML = groups.map(g => g.map(chip).join("")).join(`<span class="sep"></span>`);
   for (const ch of bar.querySelectorAll(".chip")) ch.onclick = e => toggleQueryTag(ch.dataset.t, e.shiftKey);
   for (const x of bar.querySelectorAll(".chip .sug")) x.onclick = e => { e.stopPropagation(); suggestTag(x.parentElement.dataset.t); };
   for (const x of bar.querySelectorAll(".chip .x")) x.onclick = e => { e.stopPropagation(); deleteTag(x.parentElement.dataset.t); };
   if (typeof xCollections === "function") xCollections();
 }
-function chipKind(t){ return t.startsWith("set:") ? " set" : t.startsWith("style:") ? " style" : t.startsWith("subject:") ? " subject" : ""; }
+function chipKind(t){ return t.startsWith("archive:") ? " archive" : t.startsWith("set:") ? " set" : t.startsWith("style:") ? " style" : t.startsWith("subject:") ? " subject" : ""; }
 function updateCount(){
   const n = s => recs.filter(r=>r.status===s).length;
-  document.getElementById("count").textContent = `${recs.filter(shown).length} shown · ${recs.length} crops · ${n("accepted")} accepted · ${n("rejected")} rejected · ${n("pending")} pending`;
+  document.getElementById("count").textContent = `${recs.filter(shown).length} shown · ${recs.length} crops · ${n("accepted")} accepted · ${n("rejected")} rejected · ${n("pending")} pending · ${recs.filter(isArchived).length} archived`;
 }
 function render(){
   computeRankTop();
@@ -569,6 +590,21 @@ document.getElementById("selType").onchange = async e => {
   for (const r of rs) type === "auto" ? delete r.type : r.type = type;
   refresh(rs);
 };
+async function archive(rs, reason){
+  if (!rs.length || !reason) return;
+  const remove = reason === "-" ? [...new Set(rs.flatMap(r => (r.tags || []).filter(t => t.startsWith("archive:"))))] : [];
+  await setTags(rs, reason === "-" ? [] : ["archive:" + reason], remove);
+}
+document.getElementById("selArchive").onchange = async e => {
+  const reason = e.target.value; e.target.value = "";
+  const rs = pickedRecs(); await archive(rs, reason);
+  if (reason !== "-") { for (const r of rs) if (!shown(r)) picks.delete(r.id); syncPicks(); }
+};
+document.getElementById("archMode").onclick = e => {
+  archMode = ARCH_MODES[(ARCH_MODES.indexOf(archMode) + 1) % ARCH_MODES.length]; store.set("archMode", archMode); archBtn(); render();
+};
+function archBtn(){ const b = document.getElementById("archMode"); b.textContent = "Archived: " + archMode; b.classList.toggle("on", archMode !== "hidden"); }
+archBtn();
 document.getElementById("selTags").onkeydown = e => { if (e.key === "Enter") tagPicked(true); };
 document.addEventListener("keydown", e => {
   if (!lb.open && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && !e.target.matches?.("input, textarea, select")) { e.preventDefault(); e.shiftKey ? selectNone() : selectShown(); return; }
@@ -658,6 +694,12 @@ lb.querySelector(".prev").onclick = () => lbGo(-1);
 lb.querySelector(".next").onclick = () => lbGo(1);
 lb.querySelector(".close").onclick = () => lb.close();
 for (const b of lb.querySelectorAll(".top button[data-s]")) b.onclick = () => lbSet(b.dataset.s, false);
+lb.querySelector(".top select.arch").onchange = async e => {
+  const reason = e.target.value, r = lbList[lbIdx]; e.target.value = ""; lb.focus();
+  if (!r || !reason) return;
+  await archive([r], reason);
+  if (reason !== "-") lbGo(1);
+};
 lb.onclick = e => { if (e.target === lb || e.target.classList.contains("wrap")) lb.close(); };
 lb.addEventListener("close", () => {
   const r = lbList[lbIdx];
@@ -685,6 +727,7 @@ lb.addEventListener("keydown", e => {
     case "p": lbSet("pending", false); break;
     case " ": if (r) setStatus([r], next[r.status] || "pending"); break;
     case "c": cropStart(); break;
+    case "z": lb.querySelector(".top select.arch").showPicker?.(); lb.querySelector(".top select.arch").focus(); break;
     case "t": lb.querySelector(".body .tags input")?.focus(); break;
     case "Delete": case "Backspace": if (r) deleteImages([r], e.shiftKey); break;
     default: return;
@@ -993,7 +1036,7 @@ $("xrun").onclick = async () => {
 };
 
 // ---- filter builder UI
-const FB_FIELDS = {type: "Type", style: "Style", subject: "Subject", collection: "Collection", tag: "Any tag",
+const FB_FIELDS = {type: "Type", style: "Style", subject: "Subject", collection: "Collection", archive: "Archived as", size: "Size", tag: "Any tag",
   magazine: "Magazine", decade: "Decade", status: "Status", issue: "Issue name"};
 let fbSaved = {};
 // values to offer for a field, with crop counts
@@ -1004,11 +1047,13 @@ function fbValues(field){
     else if (field === "magazine") add(magOf(r.pdf));
     else if (field === "decade") add(decOf(r.pdf));
     else if (field === "status") add(r.status);
+    else if (field === "size") add(sizeOf(r));
     else for (const t of r.tags || []) {
       if (field === "tag") add(t);
       else if (field === "style" && t.startsWith("style:")) add(t.slice(6));
       else if (field === "collection" && t.startsWith("set:")) add(t.slice(4));
-      else if (field === "subject" && !t.startsWith("set:") && !t.startsWith("style:")) add(t.startsWith("subject:") ? t.slice(8) : t);
+      else if (field === "archive" && t.startsWith("archive:")) add(t.slice(8));
+      else if (field === "subject" && !t.startsWith("set:") && !t.startsWith("style:") && !t.startsWith("archive:")) add(t.startsWith("subject:") ? t.slice(8) : t);
     }
   }
   return c;
